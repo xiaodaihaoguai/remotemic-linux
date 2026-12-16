@@ -1,0 +1,291 @@
+{
+  "address": "C0:5D:39:F9:F3:26",
+  "name": false,
+  "services": [
+    {
+      "handle": 58,
+      "uuid": "0000180a-0000-1000-8000-00805f9b34fb",
+      "description": "Device Information",
+      "chars": [
+        {
+          "handle": 63,
+          "uuid": "00002a25-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "Serial Number String"
+        },
+        {
+          "handle": 65,
+          "uuid": "00002a27-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "Hardware Revision String"
+        },
+        {
+          "handle": 73,
+          "uuid": "00002a2a-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "IEEE 11073-20601 Regulatory Cert. Data List"
+        },
+        {
+          "handle": 69,
+          "uuid": "00002a28-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "Software Revision String"
+        },
+        {
+          "handle": 71,
+          "uuid": "00002a23-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "System ID"
+        },
+        {
+          "handle": 59,
+          "uuid": "00002a29-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "Manufacturer Name String"
+        },
+        {
+          "handle": 67,
+          "uuid": "00002a26-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "Firmware Revision String"
+        },
+        {
+          "handle": 61,
+          "uuid": "00002a24-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "Model Number String"
+        },
+        {
+          "handle": 75,
+          "uuid": "00002a50-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read"
+          ],
+          "desc": "PnP ID"
+        }
+      ]
+    },
+    {
+      "handle": 2052,
+      "uuid": "0000fe59-0000-1000-8000-00805f9b34fb",
+      "description": "Nordic Semiconductor ASA",
+      "chars": [
+        {
+          "handle": 2056,
+          "uuid": "8ec90002-f315-4f60-9fb8-838830daea50",
+          "props": [
+            "write-without-response"
+          ],
+          "desc": "DFU Packet"
+        },
+        {
+          "handle": 2053,
+          "uuid": "8ec90001-f315-4f60-9fb8-838830daea50",
+          "props": [
+            "write",
+            "notify"
+          ],
+          "desc": "DFU Control Point"
+        },
+        {
+          "handle": 2058,
+          "uuid": "00000003-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read",
+            "write",
+            "notify"
+          ],
+          "desc": "RFCOMM"
+        },
+        {
+          "handle": 2061,
+          "uuid": "0000ff02-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "write-without-response"
+          ],
+          "desc": "Vendor specific"
+        },
+        {
+          "handle": 2063,
+          "uuid": "0000ff03-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "notify"
+          ],
+          "desc": "Vendor specific"
+        }
+      ]
+    },
+    {
+      "handle": 1,
+      "uuid": "00001801-0000-1000-8000-00805f9b34fb",
+      "description": "Generic Attribute Profile",
+      "chars": [
+        {
+          "handle": 2,
+          "uuid": "00002a05-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "indicate"
+          ],
+          "desc": "Service Changed"
+        }
+      ]
+    },
+    {
+      "handle": 2048,
+      "uuid": "000001bf-0000-1000-8000-00805f9b34fb",
+      "description": "Vendor specific",
+      "chars": [
+        {
+          "handle": 2049,
+          "uuid": "00000001-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "write-without-response"
+          ],
+          "desc": "SDP"
+        }
+      ]
+    },
+    {
+      "handle": 768,
+      "uuid": "ab5e0001-5a21-4f05-bc7d-af01f617b664",
+      "description": "Unknown",
+      "chars": [
+        {
+          "handle": 774,
+          "uuid": "ab5e0004-5a21-4f05-bc7d-af01f617b664",
+          "props": [
+            "notify"
+          ],
+          "desc": "Unknown"
+        },
+        {
+          "handle": 769,
+          "uuid": "ab5e0002-5a21-4f05-bc7d-af01f617b664",
+          "props": [
+            "write-without-response",
+            "write"
+          ],
+          "desc": "Unknown"
+        },
+        {
+          "handle": 771,
+          "uuid": "ab5e0003-5a21-4f05-bc7d-af01f617b664",
+          "props": [
+            "notify"
+          ],
+          "desc": "Unknown"
+        }
+      ]
+    },
+    {
+      "handle": 46,
+      "uuid": "0000180f-0000-1000-8000-00805f9b34fb",
+      "description": "Battery Service",
+      "chars": [
+        {
+          "handle": 47,
+          "uuid": "00002a19-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read",
+            "notify"
+          ],
+          "desc": "Battery Level"
+        },
+        {
+          "handle": 50,
+          "uuid": "00002bed-0000-1000-8000-00805f9b34fb",
+          "props": [
+            "read",
+            "notify"
+          ],
+          "desc": "Battery Level Status"
+        }
+      ]
+    },
+    {
+      "handle": 1280,
+      "uuid": "8a7a0001-2c42-c2a2-0f36-41928c259b78",
+      "description": "Unknown",
+      "chars": [
+        {
+          "handle": 1283,
+          "uuid": "8a7a0102-2c42-c2a2-0f36-41928c259b78",
+          "props": [
+            "notify"
+          ],
+          "desc": "Unknown"
+        },
+        {
+          "handle": 1291,
+          "uuid": "8a7a0112-2c42-c2a2-0f36-41928c259b78",
+          "props": [
+            "notify"
+          ],
+          "desc": "Unknown"
+        },
+        {
+          "handle": 1281,
+          "uuid": "8a7a0101-2c42-c2a2-0f36-41928c259b78",
+          "props": [
+            "write-without-response"
+          ],
+          "desc": "Unknown"
+        },
+        {
+          "handle": 1286,
+          "uuid": "8a7a0103-2c42-c2a2-0f36-41928c259b78",
+          "props": [
+            "notify"
+          ],
+          "desc": "Unknown"
+        },
+        {
+          "handle": 1289,
+          "uuid": "8a7a0111-2c42-c2a2-0f36-41928c259b78",
+          "props": [
+            "write-without-response"
+          ],
+          "desc": "Unknown"
+        }
+      ]
+    }
+  ],
+  "reads": {
+    "model_number_2A24": {
+      "hex": "5243303033",
+      "text": "RC003"
+    },
+    "firmware_2A26": {
+      "hex": "32363731",
+      "text": "2671"
+    },
+    "mfg_name_2A29": {
+      "hex": "4d494f4d",
+      "text": "MIOM"
+    },
+    "battery_level_2A19": {
+      "hex": "59",
+      "text": "Y"
+    },
+    "battery_status_2BED": {
+      "hex": "004100",
+      "text": "bytearray(b'\\x00A\\x00')"
+    }
+  }
+}
