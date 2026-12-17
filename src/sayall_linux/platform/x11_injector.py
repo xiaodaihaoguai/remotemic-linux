@@ -189,14 +189,75 @@ def launch_detached(cmd: list[str]) -> bool:
         return False
 
 
-def list_running_classes() -> list[str]:
-    """枚举当前 X11 顶层窗口的 WM_CLASS (小写去重, 保持窗口顺序)。"""
+# ── WM 图标提取 (_NET_WM_ICON → cairo ImageSurface) ───────────────────────
+# 保活像素缓冲区 (cairo.ImageSurface.create_for_data 需要底层 buffer 存活)
+_ICON_BUFFERS: list[bytes] = []
+
+
+def _decode_net_wm_icon(prop_value) -> "object | None":
+    """解析 _NET_WM_ICON ARGB 数组, 选择合适尺寸帧并转 premultiplied cairo surface。"""
     try:
+        import numpy as np
+        import cairo
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        arr = np.asarray(prop_value, dtype=np.uint32)
+        if arr.size < 3:
+            return None
+        frames: list[tuple[int, int, np.ndarray]] = []
+        i = 0
+        n = int(arr.size)
+        while i + 2 <= n:
+            w = int(arr[i]); h = int(arr[i + 1]); i += 2
+            if w <= 0 or h <= 0 or i + w * h > n:
+                break
+            pixels = arr[i:i + w * h].reshape((h, w))
+            frames.append((w, h, pixels))
+            i += w * h
+        if not frames:
+            return None
+        # 偏好 48~128 范围内最大的帧; 否则取最接近 64 的帧
+        small = [f for f in frames if max(f[0], f[1]) <= 128]
+        if small:
+            w, h, pixels = max(small, key=lambda f: f[0] * f[1])
+        else:
+            w, h, pixels = min(frames, key=lambda f: abs(max(f[0], f[1]) - 64))
+        if w > 256 or h > 256:   # 极端大图缩放采样代价高时直接降采样 1/4
+            step = max(1, max(w, h) // 128)
+            pixels = pixels[::step, ::step]
+            h, w = pixels.shape
+        px = pixels.astype(np.uint32)
+        a = (px >> 24) & 0xFF
+        r = (px >> 16) & 0xFF
+        g = (px >> 8) & 0xFF
+        b = px & 0xFF
+        af = a.astype(np.float32) / 255.0
+        r2 = (r.astype(np.float32) * af + 0.5).astype(np.uint32)
+        g2 = (g.astype(np.float32) * af + 0.5).astype(np.uint32)
+        b2 = (b.astype(np.float32) * af + 0.5).astype(np.uint32)
+        premul = (a << 24) | (r2 << 16) | (g2 << 8) | b2
+        buf = bytearray(premul.astype("<u4").tobytes())
+        surf = cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, w, h, w * 4)
+        _ICON_BUFFERS.append(buf)  # noqa: B023
+        return surf
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def list_running_windows(include_icons: bool = False) -> list[dict]:
+    """枚举当前 X11 顶层窗口 (按 WM_CLASS 小写去重)。
+
+    返回 [{"cls": str, "icon": cairo.ImageSurface | None}] (保持窗口顺序)。
+    """
+    try:
+        from Xlib import X
         dpy = _x_display()
         root = dpy.screen().root
         tree = root.query_tree()
-        out: list[str] = []
-        seen: set[str] = set()
+        icon_atom = dpy.intern_atom("_NET_WM_ICON") if include_icons else None
+        out: list[dict] = []
+        index: dict[str, int] = {}
         for win in tree.children:
             try:
                 wm = win.get_wm_class()
@@ -205,10 +266,28 @@ def list_running_classes() -> list[str]:
             if not wm:
                 continue
             cls = (wm[1] or wm[0] or "").strip().lower()
-            if not cls or cls in seen:
+            if not cls:
                 continue
-            seen.add(cls)
-            out.append(cls)
+            icon = None
+            if include_icons:
+                try:
+                    prop = win.get_full_property(icon_atom, X.AnyPropertyType)
+                    if prop is not None and getattr(prop, "value", None) is not None:
+                        icon = _decode_net_wm_icon(prop.value)
+                except Exception:  # noqa: BLE001
+                    icon = None
+            if cls in index:
+                # 同一类后续窗口若首个无图标则补上
+                if icon is not None and out[index[cls]]["icon"] is None:
+                    out[index[cls]]["icon"] = icon
+                continue
+            index[cls] = len(out)
+            out.append({"cls": cls, "icon": icon})
         return out
     except Exception:  # noqa: BLE001
         return []
+
+
+def list_running_classes() -> list[str]:
+    """枚举当前 X11 顶层窗口的 WM_CLASS (小写去重, 保持窗口顺序)。"""
+    return [w["cls"] for w in list_running_windows(include_icons=False)]

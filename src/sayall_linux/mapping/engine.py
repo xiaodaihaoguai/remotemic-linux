@@ -67,9 +67,20 @@ APP_LABELS = {
     "wps": "WPS",
     "dingtalk": "钉钉",
     "feishu": "飞书",
+    "obsidian": "Obsidian",
+    "wechatappex": "微信",
+    "bytedance-feishu-stable": "飞书",
+    "google-chrome-stable": "Chrome",
+    "com.follow.clash": "Clash",
 }
-# 切换器排除的窗口类 (自身设置界面/桌面组件/输入法辅助窗口)
-_SWITCHER_EXCLUDED = {"sayall-linux", "gnome-shell", "xmessage", "desktop"}
+# 切换器排除的窗口类 (自身设置界面/桌面组件/系统托盘/输入法辅助窗口)
+_SWITCHER_EXCLUDED = {
+    "sayall-linux", "gnome-shell", "xmessage", "desktop",
+    "evolution-alarm-notify", "update-notifier", "snapd-desktop-integration",
+    "webkitwebprocess", "gjs", "fcitx", "wpscloudsvr", "atrusttray",
+    "wechatappex", "bytedance-feishu-stable", "google-chrome-stable",
+    "obsidian",   # 与 md.obsidian.obsidian 重复, 保留后者
+}
 
 # 常用语五向槽位对应的逻辑键
 WHEEL_SLOTS = ("up", "down", "left", "right", "ok")
@@ -145,17 +156,26 @@ class MappingEngine:
 
     # ── 浮层: 应用切换器 ─────────────────────────────────────────────────
     async def open_app_switcher(self) -> None:
-        classes = await asyncio.to_thread(x11_injector.list_running_classes)
+        windows = await asyncio.to_thread(x11_injector.list_running_windows, True)
         apps: list[dict] = []
-        seen_labels: set[str] = set()
-        for cls in classes:
-            if cls in _SWITCHER_EXCLUDED or cls.startswith("sogoupinyin") or cls.startswith("ibus"):
+        by_label: dict[str, int] = {}
+        for win in windows:
+            cls = str(win.get("cls", ""))
+            if not cls or cls in _SWITCHER_EXCLUDED:
+                continue
+            if (cls.startswith("sogoupinyin") or cls.startswith("ibus")
+                    or cls.startswith("gsd-") or cls.startswith("xdg-desktop-portal")
+                    or cls.startswith("webkit")):
                 continue
             label = APP_LABELS.get(cls, cls)
-            if label in seen_labels:
+            icon = win.get("icon")
+            if label in by_label:
+                idx = by_label[label]
+                if apps[idx]["icon"] is None and icon is not None:
+                    apps[idx]["icon"] = icon
                 continue
-            seen_labels.add(label)
-            apps.append({"cls": cls, "label": label})
+            by_label[label] = len(apps)
+            apps.append({"cls": cls, "label": label, "icon": icon})
         self._switcher_apps = apps[:12]
         self._switcher_idx = 0
         self.overlay_mode = "switcher"

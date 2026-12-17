@@ -14,6 +14,8 @@ import logging
 import math
 import threading
 
+import cairo
+
 from .gtk_host import get_host
 
 log = logging.getLogger(__name__)
@@ -71,6 +73,173 @@ def _text(cr, text: str, cx: float, cy: float, width: float, size_pt: float,
         ext = cr.text_extents(str(text))
         cr.move_to(cx - ext.width / 2.0 if align_center else cx, cy - ext.height / 2.0)
         cr.show_text(str(text))
+
+
+# ── 应用图标兜底解析 (.desktop Icon= / GTK 图标主题) ──────────────────────
+_DESKTOP_ICON_SPEC: dict[str, str] | None = None
+_ICON_CACHE: dict[str, object] = {}
+_ICON_MISS = object()
+
+
+def _build_desktop_icon_map() -> dict[str, str]:
+    global _DESKTOP_ICON_SPEC
+    if _DESKTOP_ICON_SPEC is not None:
+        return _DESKTOP_ICON_SPEC
+    import os
+    from pathlib import Path
+    result: dict[str, str] = {}
+    dirs = [
+        Path.home() / ".local" / "share" / "applications",
+        Path("/usr/share/applications"),
+        Path("/var/lib/snapd/desktop/applications"),
+    ]
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for f in d.glob("*.desktop"):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            icon = None
+            swc = None
+            exe_first = None
+            in_entry = False
+            for line in text.splitlines():
+                line = line.strip()
+                if line.startswith("["):
+                    in_entry = (line == "[Desktop Entry]")
+                    continue
+                if not in_entry:
+                    continue
+                if line.startswith("Icon="):
+                    icon = line[5:].strip()
+                elif line.startswith("StartupWMClass="):
+                    swc = line[15:].strip()
+                elif line.startswith("Exec=") and exe_first is None:
+                    exe_first = line[5:].strip()
+            if not icon:
+                continue
+            keys = {f.stem.lower()}
+            if swc:
+                keys.add(swc.lower())
+            if exe_first:
+                first = exe_first.split()[0].strip('"')
+                base = os.path.basename(first).lower()
+                keys.add(base)
+                if base.endswith(".appimage"):
+                    keys.add(base[:-9])
+            for k in keys:
+                result.setdefault(k, icon)
+    _DESKTOP_ICON_SPEC = result
+    return result
+
+
+def _pixbuf_to_surface(pix):
+    from gi.repository import Gdk
+    w, h = pix.get_width(), pix.get_height()
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(surf)
+    Gdk.cairo_set_source_pixbuf(cr, pix, 0, 0)
+    cr.paint()
+    return surf
+
+
+def _fallback_icon_surface(cls: str):
+    """GTK 线程内解析应用图标: .desktop 的 Icon= → 图标主题/文件搜索。"""
+    if cls in _ICON_CACHE:
+        v = _ICON_CACHE[cls]
+        return None if v is _ICON_MISS else v
+    surf = None
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf, Gtk
+        from pathlib import Path
+
+        theme = Gtk.IconTheme.get_default()
+        spec_map = _build_desktop_icon_map()
+        spec = spec_map.get(cls)
+        if not spec and "." in cls:
+            tail = cls.rsplit(".", 1)[-1]
+            if len(tail) >= 3:
+                for k, v in spec_map.items():
+                    if tail in k:
+                        spec = v
+                        break
+        alias = {
+            "gnome-terminal-server": "utilities-terminal",
+            "code": "vscode",
+            "wechat": "wechat",
+            "md.obsidian.obsidian": "obsidian",
+            "obsidian": "obsidian",
+        }
+        candidates: list[str] = []
+        for c in (spec, cls, alias.get(cls)):
+            if c and c not in candidates:
+                candidates.append(c)
+        pix = None
+        for cand in candidates:
+            if cand.startswith("/"):
+                if Path(cand).exists():
+                    try:
+                        pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(cand, 64, 64, True)
+                        break
+                    except Exception:  # noqa: BLE001
+                        pass
+            if theme.has_icon(cand):
+                try:
+                    pix = theme.load_icon(cand, 64, 0)
+                    break
+                except Exception:  # noqa: BLE001
+                    pass
+            for base in (Path("/usr/share/icons"), Path.home() / ".local" / "share" / "icons",
+                         Path("/usr/share/pixmaps")):
+                if not base.exists():
+                    continue
+                patterns = [f"*/apps/{cand}.png", f"*/apps/{cand}.svg",
+                            f"{cand}.png", f"{cand}.svg"]
+                found = None
+                for pat in patterns:
+                    hits = list(base.glob(pat))
+                    if hits:
+                        found = hits[0]
+                        break
+                if found is not None:
+                    try:
+                        pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(found), 64, 64, True)
+                        break
+                    except Exception:  # noqa: BLE001
+                        pass
+            if pix is not None:
+                break
+        if pix is not None:
+            surf = _pixbuf_to_surface(pix)
+    except Exception:  # noqa: BLE001
+        surf = None
+    _ICON_CACHE[cls] = surf if surf is not None else _ICON_MISS
+    return surf
+
+
+def _draw_surface(cr, surf, x: float, y: float, size: float) -> None:
+    sw = surf.get_width()
+    sh = surf.get_height()
+    if sw <= 0 or sh <= 0:
+        return
+    s = min(size / sw, size / sh)
+    dw, dh = sw * s, sh * s
+    cr.save()
+    cr.translate(x + (size - dw) / 2.0, y + (size - dh) / 2.0)
+    cr.scale(s, s)
+    cr.set_source_surface(surf, 0, 0)
+    try:
+        cr.get_source().set_filter(cairo.FILTER_GOOD)
+    except Exception:  # noqa: BLE001
+        pass
+    cr.paint()
+    cr.restore()
 
 
 def _short(text: str, limit: int = 10) -> str:
@@ -280,7 +449,24 @@ class Overlays:
             else:
                 cr.set_source_rgb(*CARD)
                 cr.fill()
-            _text(cr, str(app.get("label", "")), x + 20, y + row_h / 2.0, rw - 150, 12.5,
+            # 应用图标 (WM 图标优先, 兜底 .desktop/主题; 再兜底字母方块)
+            icon = app.get("icon")
+            if icon is None and app.get("cls"):
+                icon = _fallback_icon_surface(str(app.get("cls")))
+            isize = 28.0
+            ix = x + 16.0
+            iy = y + (row_h - isize) / 2.0
+            if icon is not None:
+                _draw_surface(cr, icon, ix, iy, isize)
+            else:
+                cr.new_sub_path()
+                _rr(cr, ix, iy, isize, isize, 7)
+                cr.set_source_rgb(0.26, 0.29, 0.35)
+                cr.fill()
+                ch = str(app.get("label", "?"))[:1].upper()
+                _text(cr, ch, ix + isize / 2.0, iy + isize / 2.0, isize, 11, TEXT, bold=True)
+            _text(cr, str(app.get("label", "")), ix + isize + 12, y + row_h / 2.0,
+                  rw - 150 - isize - 16, 12.5,
                   TEXT if gi_idx == self._index else MUTED,
                   bold=(gi_idx == self._index), align_center=False)
             if gi_idx == self._index:
