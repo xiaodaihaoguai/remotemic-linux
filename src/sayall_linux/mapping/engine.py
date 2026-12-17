@@ -159,11 +159,17 @@ class MappingEngine:
         action = self.store.resolve_action(wm_class, logical, mapped)
         repeat_gesture = gesture in ("long_press_start", "long_press_repeat")
         if (action is None or action.kind == "disabled") and repeat_gesture:
-            # 按住连发: 未显式配置长按动作时, 若单击动作是可连发的滚动/翻页动作则重复执行
+            # 按住连发: 优先沿用显式长按动作 (若它是可连发滚动/翻页动作);
+            # 否则若单击动作是可连发滚动/翻页动作也重复执行
             single_act = self.store.resolve_action(wm_class, logical, "single")
             if (single_act is not None and single_act.kind == "system"
                     and single_act.value in REPEATABLE_SCROLL_SYSTEM):
                 action = single_act
+            elif gesture == "long_press_repeat":
+                long_act = self.store.resolve_action(wm_class, logical, "long")
+                if (long_act is not None and long_act.kind == "system"
+                        and long_act.value in REPEATABLE_SCROLL_SYSTEM):
+                    action = long_act
         if action is None or action.kind == "disabled":
             log.debug("无映射: %s/%s (窗口 %s)", logical, mapped, wm_class or "?")
             return
@@ -382,14 +388,14 @@ class MappingEngine:
         elif kind == "half":
             ticks = max(2, int(round(h * 0.5 / PX_PER_WHEEL_TICK)))
         elif kind == "top":
-            ticks = 150
+            ticks = 400
             direction = "up"
         elif kind == "bottom":
-            ticks = 150
+            ticks = 400
             direction = "down"
         else:  # page
             ticks = max(4, min(40, int(round(h * 0.9 / PX_PER_WHEEL_TICK))))
-        ticks = max(1, min(200, ticks))
+        ticks = max(1, min(600, ticks))
         ok = await asyncio.to_thread(
             x11_injector.wheel_scroll_at, rx, ry, ticks, direction == "down")
         log.info("翻页滚动 %s/%s: 滚轮 ticks=%d @(%.2f,%.2f) %s (%s)",

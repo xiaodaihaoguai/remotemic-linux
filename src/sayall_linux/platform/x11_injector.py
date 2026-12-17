@@ -155,29 +155,8 @@ def _clipboard_set(text: str) -> None:
 
 
 def _visible_windows_with_class() -> list[tuple[int, str]]:
-    """当前可见顶层窗口 [(window_id, wm_class小写)] (最上层优先)。"""
-    try:
-        from Xlib import X
-        dpy = _x_display()
-        root = dpy.screen().root
-        out: list[tuple[int, str]] = []
-        for win in reversed(root.query_tree().children):
-            try:
-                if win.id == root.id:
-                    continue
-                if win.get_attributes().map_state != X.IsViewable:
-                    continue
-                wm = win.get_wm_class()
-                if not wm:
-                    continue
-                cls = (wm[1] or wm[0] or "").strip().lower()
-                if cls:
-                    out.append((int(win.id), cls))
-            except Exception:  # noqa: BLE001
-                continue
-        return out
-    except Exception:  # noqa: BLE001
-        return []
+    """当前可见应用客户窗口 [(window_id, wm_class小写)] (最上层优先)。"""
+    return [(int(win.id), cls) for win, _x, _y, _w, _h, cls in _visible_clients()]
 
 
 def activate_window_by_class(wm_class: str) -> bool:
@@ -279,29 +258,72 @@ def _decode_net_wm_icon(prop_value) -> "object | None":
         return None
 
 
-def list_running_windows(include_icons: bool = False) -> list[dict]:
-    """枚举当前 X11 顶层窗口 (按 WM_CLASS 小写去重)。
 
-    返回 [{"cls": str, "icon": cairo.ImageSurface | None}] (保持窗口顺序)。
+
+def _visible_clients():
+    """枚举当前可见的应用客户窗口 (最上层优先)。
+
+    返回 [(window_obj, root_x, root_y, w, h, wm_class)]。
+    部分窗口 (GTK/CSD 等) 会被 WM 外框/容器包一层, 这里最多向下钻 3 层
+    找到带 WM_CLASS 的客户窗口, 避免漏掉窗口或点到错误窗口。
     """
     try:
         from Xlib import X
         dpy = _x_display()
         root = dpy.screen().root
-        tree = root.query_tree()
+        out = []
+        seen: set[int] = set()
+
+        def scan(parent, depth: int) -> None:
+            try:
+                kids = parent.query_tree().children
+            except Exception:  # noqa: BLE001
+                return
+            for ch in reversed(kids):
+                if ch.id == root.id or ch.id in seen:
+                    continue
+                try:
+                    if ch.get_attributes().map_state != X.IsViewable:
+                        continue
+                except Exception:  # noqa: BLE001
+                    continue
+                try:
+                    wm = ch.get_wm_class()
+                except Exception:  # noqa: BLE001
+                    wm = None
+                if wm:
+                    cls = (wm[1] or wm[0] or "").strip().lower()
+                    if cls:
+                        try:
+                            g = ch.get_geometry()
+                            tr = root.translate_coords(ch, 0, 0)
+                            out.append((ch, int(tr.x), int(tr.y),
+                                        max(1, int(g.width)), max(1, int(g.height)), cls))
+                            seen.add(ch.id)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    continue
+                if depth < 3:
+                    scan(ch, depth + 1)
+
+        scan(root, 0)
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def list_running_windows(include_icons: bool = False) -> list[dict]:
+    """枚举当前 X11 应用窗口 (按 WM_CLASS 小写去重, 最上层优先)。
+
+    返回 [{"cls": str, "icon": cairo.ImageSurface | None}]。
+    """
+    try:
+        from Xlib import X
+        dpy = _x_display()
         icon_atom = dpy.intern_atom("_NET_WM_ICON") if include_icons else None
         out: list[dict] = []
         index: dict[str, int] = {}
-        for win in tree.children:
-            try:
-                wm = win.get_wm_class()
-            except Exception:  # noqa: BLE001
-                continue
-            if not wm:
-                continue
-            cls = (wm[1] or wm[0] or "").strip().lower()
-            if not cls:
-                continue
+        for win, _x, _y, _w, _h, cls in _visible_clients():
             icon = None
             if include_icons:
                 try:
@@ -311,7 +333,6 @@ def list_running_windows(include_icons: bool = False) -> list[dict]:
                 except Exception:  # noqa: BLE001
                     icon = None
             if cls in index:
-                # 同一类后续窗口若首个无图标则补上
                 if icon is not None and out[index[cls]]["icon"] is None:
                     out[index[cls]]["icon"] = icon
                 continue
@@ -334,36 +355,19 @@ def window_at_pointer() -> dict | None:
     窗口客户区内的归一化坐标 (0..1); 找不到返回 None。
     """
     try:
-        from Xlib import X
         dpy = _x_display()
         root = dpy.screen().root
         probe = root.query_pointer()
         px, py = int(probe.root_x), int(probe.root_y)
-        for win in reversed(root.query_tree().children):
-            try:
-                if win.id == root.id:
-                    continue
-                if win.get_attributes().map_state != X.IsViewable:
-                    continue
-                wm = win.get_wm_class()
-                if not wm:
-                    continue
-                geom = win.get_geometry()
-                tr = root.translate_coords(win, 0, 0)
-                if tr.x <= px < tr.x + geom.width and tr.y <= py < tr.y + geom.height:
-                    cls = (wm[1] or wm[0] or "").strip().lower()
-                    w = max(1, int(geom.width))
-                    h = max(1, int(geom.height))
-                    return {
-                        "cls": cls,
-                        "x": int(tr.x), "y": int(tr.y),
-                        "w": w, "h": h,
-                        "rx": round((px - tr.x) / w, 4),
-                        "ry": round((py - tr.y) / h, 4),
-                        "px": px, "py": py,
-                    }
-            except Exception:  # noqa: BLE001
-                continue
+        for _win, x, y, w, h, cls in _visible_clients():
+            if x <= px < x + w and y <= py < y + h:
+                return {
+                    "cls": cls,
+                    "x": x, "y": y, "w": w, "h": h,
+                    "rx": round((px - x) / w, 4),
+                    "ry": round((py - y) / h, 4),
+                    "px": px, "py": py,
+                }
         return None
     except Exception:  # noqa: BLE001
         return None
@@ -429,9 +433,18 @@ def wheel_scroll_at(rx: float, ry: float, ticks: int = 10, down: bool = False) -
     py = int(info["y"] + max(0.0, min(1.0, ry)) * info["h"])
     old_x, old_y = _pointer_pos()
     btn = "5" if down else "4"
-    n = max(1, min(60, int(ticks)))
+    n = max(1, min(600, int(ticks)))
     _run(["xdotool", "mousemove", str(px), str(py)], timeout=2.0)
-    _run(["xdotool", "click", "--repeat", str(n), "--delay", "12", btn], timeout=4.0)
+    remaining = n
+    while remaining > 0:
+        chunk = min(remaining, 40 if n > 20 else remaining)
+        delay = 12 if chunk <= 12 else 6
+        timeout = 2.0 + chunk * delay / 1000.0 + 1.0
+        _run(["xdotool", "click", "--repeat", str(chunk), "--delay", str(delay), btn],
+             timeout=timeout)
+        remaining -= chunk
+        if remaining > 0:
+            time.sleep(0.03)
     _run(["xdotool", "mousemove", str(old_x), str(old_y)], timeout=2.0)
     return True
 

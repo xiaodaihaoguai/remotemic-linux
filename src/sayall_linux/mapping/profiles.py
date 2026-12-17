@@ -23,6 +23,7 @@ from .actions import Action
 log = logging.getLogger(__name__)
 
 PROFILES_PATH = Path.home() / ".config" / "sayall-linux" / "profiles.yaml"
+PRESET_VERSION = 3
 
 # 无线麦 SayAll 官方 12 条中英双语常用语 (来源: GetSayAll/sayall-market)
 BUILTIN_PHRASES: list[dict[str, Any]] = [
@@ -91,6 +92,7 @@ class ProfileStore:
         self.active: Optional[Profile] = None
         self._active_name: str = ""
         self._preset_names: set[str] = set()
+        self._preset_version: int = 0
 
     # ── 持久化 ───────────────────────────────────────────────────────────
     def load(self, presets: dict[str, Profile] | None = None) -> None:
@@ -122,6 +124,7 @@ class ProfileStore:
         self.phrases = [dict(p) for p in BUILTIN_PHRASES]
         self.mouse = {"speed": 16, "left_key": "ok", "right_key": "back"}
         self.custom_mapping_enabled = True
+        raw_version = 0
 
         # 2. 用户配置覆盖/合并
         if self.path.exists():
@@ -130,6 +133,10 @@ class ProfileStore:
             except (OSError, yaml.YAMLError) as exc:
                 log.warning("profiles.yaml 解析失败, 使用预设: %s", exc)
                 raw = {}
+            try:
+                raw_version = int(raw.get("preset_version", 0) or 0)
+            except (TypeError, ValueError):
+                raw_version = 0
             for name, data in (raw.get("profiles") or {}).items():
                 self.profiles[name] = Profile.from_dict(data)
             if "global_keys" in raw:
@@ -152,52 +159,16 @@ class ProfileStore:
         if not self.global_keys:
             self._init_global_defaults()
 
-        # ── 迁移/补齐新默认能力 (只填缺失项或旧版默认值, 不覆盖用户自定义) ──
-        # 1) 现有方案从预设补齐新增手势 (如 ok 长按=聚焦输入框、音量双击翻页 等)
-        for pname, preset in (presets or {}).items():
-            prof = self.profiles.get(pname)
-            if prof is None:
-                continue
-            for key, gestures in preset.keys.items():
-                for gesture, act in gestures.items():
-                    if key not in prof.keys or gesture not in prof.keys[key]:
-                        prof.set(key, gesture, act)
-            if "long" not in prof.keys.get("menu", {}):
-                prof.set("menu", "long", Action.system("phrases_wheel"))
+        # 3. 预设方案版本升级: 旧版本的内置预设方案整体替换为新默认
+        #    (用户自建方案保留; 全局按键/宏/常用语/鼠标保留)
+        if raw_version < PRESET_VERSION:
+            for pname, preset_prof in (presets or {}).items():
+                self.profiles[pname] = Profile.from_dict(preset_prof.to_dict())
+            self._preset_version = PRESET_VERSION
+        else:
+            self._preset_version = raw_version
 
-        # 2) Web Coding 专属方案: 旧默认 "下键双击=查找" → "返回键双击=查找 / 下键双击=向下翻页"
-        for name in ("zcode", "codex", "cherrystudio", "qoder", "vscode"):
-            prof = self.profiles.get(name)
-            if prof is None:
-                continue
-            dd = prof.action("down", "double")
-            if dd is not None and dd.kind == "shortcut" and dd.value == "ctrl+f":
-                prof.set("back", "double", dd)
-                prof.set("down", "double", Action.system("page_down"))
-            ld = prof.action("left", "double")
-            if ld is not None and ld.kind == "shortcut" and ld.value in ("ctrl+alt+Left", "ctrl+alt+Right"):
-                prof.set("left", "double", Action.system("tab_prev"))
-            rd = prof.action("right", "double")
-            if rd is not None and rd.kind == "shortcut" and rd.value in ("ctrl+alt+Right", "ctrl+alt+Left"):
-                prof.set("right", "double", Action.system("tab_next"))
-
-        # 2.5) 「删除到行首」迁移: 旧 ctrl+u 快捷键 → 通用系统动作(shift+Home+BackSpace);
-        #      终端方案 返回长按=删除到行首(ctrl+u), 返回双击=中断(Ctrl+C)
-        for pname, prof in self.profiles.items():
-            bl = prof.action("back", "long")
-            if bl is not None and bl.kind == "shortcut" and bl.value == "ctrl+u":
-                if pname == "terminal":
-                    bl.meta["name"] = "删除到行首"
-                else:
-                    prof.set("back", "long", Action.system("delete_to_line_start"))
-        term = self.profiles.get("terminal")
-        if term is not None:
-            bl = term.action("back", "long")
-            if bl is not None and bl.kind == "shortcut" and bl.value == "ctrl+c":
-                term.set("back", "double", Action.shortcut("ctrl+c", "中断 (Ctrl+C)"))
-                term.set("back", "long", Action.shortcut("ctrl+u", "删除到行首"))
-
-        # 3) 全局按键迁移: TV 单击旧默认 Alt+Tab → 编码应用轮换; 补齐 电源双击/主页长按
+        # 4. 全局按键迁移/补齐 (只填缺失项或旧默认值)
         tv = self.global_keys.setdefault("tv", {})
         if tv.get("single") is not None and tv["single"].kind == "system" and tv["single"].value == "alt_tab":
             tv["single"] = Action.system("cycle_next_app")
@@ -210,12 +181,14 @@ class ProfileStore:
         home.setdefault("single", Action.system("show_desktop"))
         home.setdefault("double", Action.system("esc"))
         home.setdefault("long", Action.system("alt_tab"))
+
         self.active = self.profiles.get(self._active_name) or self.profiles["default"]
         self._active_name = self.active.name
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {
+            "preset_version": self._preset_version,
             "custom_mapping_enabled": self.custom_mapping_enabled,
             "mouse": self.mouse,
             "active": self._active_name,
@@ -253,11 +226,20 @@ class ProfileStore:
     # ── 匹配与解析 ───────────────────────────────────────────────────────
     def match(self, wm_class: str) -> Profile:
         wm_class = (wm_class or "").lower()
+        # 先精确匹配 WM_CLASS, 避免 "st" 之类的短类名误伤 cherrystudio 等窗口
         for p in self.profiles.values():
             if p.name == "default":
                 continue
-            if any(c.lower() in wm_class for c in p.wm_classes if c):
+            if any(c.lower() == wm_class for c in p.wm_classes if c):
                 return p
+        # 再按前缀/子串兜底 (忽略过短类名, 防止 st/code 等误匹配)
+        for p in self.profiles.values():
+            if p.name == "default":
+                continue
+            for c in p.wm_classes:
+                c = c.lower()
+                if len(c) >= 3 and c in wm_class:
+                    return p
         return self.profiles["default"]
 
     def should_delay_single(self, wm_class: str, logical: str) -> bool:
