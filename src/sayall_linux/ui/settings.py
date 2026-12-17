@@ -1014,7 +1014,16 @@ class SettingsApp:
         btn_new.set_valign(Gtk.Align.CENTER)
         btn_new.connect("clicked", self._on_new_profile_btn)
         header.pack_end(btn_new, False, False, 0)
+        btn_import = Gtk.Button(label="导入 .sayall…")
+        btn_import.set_valign(Gtk.Align.CENTER)
+        btn_import.set_tooltip_text("导入无线麦 SayAll 方案文件 (sayall-transfer 1.0)，自动转换为 Linux 快捷键")
+        btn_import.connect("clicked", self._on_import_sayall)
+        header.pack_end(btn_import, False, False, 6)
         page.pack_start(header, False, False, 0)
+        self.profiles_status = Gtk.Label(label="")
+        self.profiles_status.set_xalign(0.0)
+        self.profiles_status.get_style_context().add_class("hint")
+        page.pack_start(self.profiles_status, False, False, 0)
         self.profiles_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         page.pack_start(_scrolled(self.profiles_box), True, True, 0)
         return page
@@ -1066,6 +1075,45 @@ class SettingsApp:
     def _on_new_profile_btn(self, _btn) -> None:
         self._create_profile_dialog()
         self._rebuild_profiles_page()
+
+    def _on_import_sayall(self, _btn) -> None:
+        from ..mapping.sayall_import import import_sayall_file
+        chooser = Gtk.FileChooserDialog(
+            title="选择 .sayall 键位方案文件", transient_for=self.win,
+            action=Gtk.FileChooserAction.OPEN)
+        chooser.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                            Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        filt = Gtk.FileFilter()
+        filt.set_name("SayAll 方案 (*.sayall)")
+        filt.add_pattern("*.sayall")
+        chooser.add_filter(filt)
+        if chooser.run() == Gtk.ResponseType.OK:
+            path = chooser.get_filename()
+            chooser.destroy()
+            try:
+                prof, warnings = import_sayall_file(path)
+            except Exception as exc:  # noqa: BLE001
+                self.profiles_status.set_markup(
+                    f"<span foreground='#ff8080'>导入失败: {GLib.markup_escape_text(str(exc))}</span>")
+                return
+            name = prof.name
+            base = name
+            i = 2
+            while name in self.store.profiles:
+                name = f"{base}-{i}"
+                i += 1
+            prof.name = name
+            self.store.profiles[name] = prof
+            self.store.save()
+            self._rebuild_profiles_page()
+            msg = (f"已导入方案「{name}」({sum(len(v) for v in prof.keys.values())} 个按键配置, "
+                   f"匹配窗口: {', '.join(prof.wm_classes) or '未指定'})")
+            if warnings:
+                msg += "；提示: " + "; ".join(warnings)
+            self.profiles_status.set_markup(
+                f"<span foreground='#35c759'>{GLib.markup_escape_text(msg)}</span>")
+            return
+        chooser.destroy()
 
     def _on_profile_edit_keys(self, _btn, name: str) -> None:
         self.current_profile = name
@@ -1483,6 +1531,23 @@ class SettingsApp:
         self.audio_status_lbl.set_line_wrap(True)
         audio_card.pack_start(self.audio_status_lbl, False, False, 0)
 
+        vm_row = Gtk.Box(spacing=10)
+        vm_lbl = Gtk.Label(label="输出到虚拟麦克风 SayAll_Mic（可选，供第三方听写/录音软件选择）")
+        vm_lbl.set_xalign(0.0)
+        vm_row.pack_start(vm_lbl, True, True, 0)
+        self.vmic_switch = Gtk.Switch()
+        self.vmic_switch.set_active(cfg.virtual_mic_enabled)
+        self.vmic_switch.connect("state-set", self._on_vmic_toggled)
+        vm_row.pack_end(self.vmic_switch, False, False, 0)
+        audio_card.pack_start(vm_row, False, False, 0)
+        vm_hint = Gtk.Label()
+        vm_hint.set_markup(
+            "<span foreground='#7b818a'>开启后语音会同时写入 PulseAudio 源「SayAll_Mic」，"
+            "在第三方软件中选择该麦克风即可；不修改系统默认输入/输出设备。修改后后台 3 秒内热生效。</span>")
+        vm_hint.set_xalign(0.0)
+        vm_hint.set_line_wrap(True)
+        audio_card.pack_start(vm_hint, False, False, 0)
+
         ar = Gtk.Box(spacing=8)
         b_reload = Gtk.Button(label="保存并刷新状态")
         b_reload.connect("clicked", self._on_gain_save_now)
@@ -1559,6 +1624,23 @@ class SettingsApp:
         save_config(raw)
         self._refresh_conn(skip_entries=True)
 
+    def _on_vmic_toggled(self, _switch, state: bool) -> bool:
+        if getattr(self, "_conn_loading", False):
+            return False
+        cfg = load_config()
+        raw = dict(cfg.raw)
+        audio = dict(raw.get("audio", {})) if isinstance(raw.get("audio"), dict) else {}
+        vm = dict(audio.get("virtual_mic", {})) if isinstance(audio.get("virtual_mic"), dict) else {}
+        vm["enabled"] = bool(state)
+        audio["virtual_mic"] = vm
+        raw["audio"] = audio
+        save_config(raw)
+        self.audio_status_lbl.set_text(
+            "虚拟麦克风 SayAll_Mic 已开启（后台 3 秒内自动生效，第三方软件选择该麦克风）"
+            if state else
+            "虚拟麦克风 SayAll_Mic 已关闭 · 音频状态: 内置直出（不修改系统默认设备）")
+        return False
+
     def _on_fallback_changed(self, _switch, state: bool) -> bool:
         if getattr(self, "_conn_loading", False):
             return False
@@ -1634,6 +1716,8 @@ class SettingsApp:
                 self.backend_combo.set_active_id(
                     cfg.stt_backend if cfg.stt_backend in ("doubao", "sensevoice") else "sensevoice")
                 self.fallback_switch.set_active(cfg.stt_auto_fallback)
+                if hasattr(self, "vmic_switch"):
+                    self.vmic_switch.set_active(cfg.virtual_mic_enabled)
             finally:
                 self._conn_loading = False
             chain = ("豆包流式 ASR 2.0 (云) ──失败/未配置──▶ 本地 SenseVoice (离线)"
@@ -1642,55 +1726,148 @@ class SettingsApp:
                 chain = "本地 SenseVoice (离线)"
             self.stt_chain_lbl.set_text(f"当前链路: {chain}")
 
-    # ── 页 8: 回眸 (语音记录) ────────────────────────────────────────────
+    # ── 页 8: 回眸 (本地转写文字历史 + 只读 MCP) ────────────────────────
     def _build_history_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.set_margin_top(14)
         page.set_margin_start(18)
         page.set_margin_end(18)
-        page.pack_start(_heading("回眸", "本机语音记录预览（只存时长/应用/时间，不保存录音与正文）"), False, False, 0)
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        card.get_style_context().add_class("card")
-        self.history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        card.pack_start(self.history_box, False, False, 0)
-        note = Gtk.Label()
-        note.set_markup(
-            "<span foreground='#8b919a'>完整「回眸」转写文本历史与只读 MCP 接口将在后续阶段接入；"
-            "所有数据仅保存在本机 ~/.local/share/sayall-linux/，不上传。</span>")
-        note.set_xalign(0.0)
-        note.set_line_wrap(True)
-        card.pack_start(note, False, False, 4)
-        page.pack_start(_scrolled(card), True, True, 0)
+        page.pack_start(_heading(
+            "回眸",
+            "把通过 SayAll-Linux 输入的最终文字保存在本机（默认关闭），并可通过只读 MCP 授权给 AI 客户端"),
+            False, False, 0)
+
+        ctrl = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        ctrl.get_style_context().add_class("card")
+        cfg = load_config()
+
+        row1 = Gtk.Box(spacing=10)
+        l1 = Gtk.Label(label="开启回眸（保存最终转写文字到本机 SQLite，不保存音频）")
+        l1.set_xalign(0.0)
+        row1.pack_start(l1, True, True, 0)
+        self.history_switch = Gtk.Switch()
+        self.history_switch.set_active(bool(cfg.history.get("enabled", False)))
+        self.history_switch.connect("state-set", self._on_history_toggle)
+        row1.pack_end(self.history_switch, False, False, 0)
+        ctrl.pack_start(row1, False, False, 0)
+
+        row2 = Gtk.Box(spacing=10)
+        l2 = Gtk.Label(label="本地 Agent 访问（只读 MCP Server，stdio，不监听任何网络端口）")
+        l2.set_xalign(0.0)
+        row2.pack_start(l2, True, True, 0)
+        self.mcp_switch = Gtk.Switch()
+        mcp_cfg = cfg.raw.get("mcp", {}) if isinstance(cfg.raw.get("mcp"), dict) else {}
+        self.mcp_switch.set_active(bool(mcp_cfg.get("enabled", False)))
+        self.mcp_switch.connect("state-set", self._on_mcp_toggle)
+        row2.pack_end(self.mcp_switch, False, False, 0)
+        ctrl.pack_start(row2, False, False, 0)
+
+        mcp_hint = Gtk.Label()
+        mcp_hint.set_markup(
+            "<span foreground='#7b818a'>MCP 配置示例（MCP Host / Codex / Claude Desktop）: "
+            "command = 本项目的 .venv/bin/sayall-linux，args = [&quot;mcp&quot;]；"
+            "若在 config.yaml 的 mcp.token 设置了令牌，请通过环境变量 SAYALL_MCP_TOKEN 传入。"
+            "提供只读工具 list_transcript_apps / query_transcripts。</span>")
+        mcp_hint.set_xalign(0.0)
+        mcp_hint.set_line_wrap(True)
+        ctrl.pack_start(mcp_hint, False, False, 0)
+
+        row3 = Gtk.Box(spacing=10)
+        btn_clear = Gtk.Button(label="清空回眸历史")
+        btn_clear.get_style_context().add_class("danger")
+        btn_clear.connect("clicked", self._on_clear_history)
+        row3.pack_start(btn_clear, False, False, 0)
+        self.history_status = Gtk.Label(label="")
+        self.history_status.get_style_context().add_class("hint")
+        row3.pack_start(self.history_status, False, False, 0)
+        ctrl.pack_start(row3, False, False, 0)
+        page.pack_start(ctrl, False, False, 0)
+
+        self.history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        page.pack_start(_scrolled(self.history_box), True, True, 0)
+        self._refresh_history_page()
         return page
 
+    def _load_save_section_flag(self, section: str, enabled: bool) -> None:
+        cfg = load_config()
+        raw = dict(cfg.raw)
+        sec = dict(raw.get(section, {})) if isinstance(raw.get(section), dict) else {}
+        sec["enabled"] = bool(enabled)
+        raw[section] = sec
+        save_config(raw)
+
+    def _on_history_toggle(self, _switch, state: bool) -> bool:
+        self._load_save_section_flag("history", bool(state))
+        self._refresh_history_page()
+        return False
+
+    def _on_mcp_toggle(self, _switch, state: bool) -> bool:
+        self._load_save_section_flag("mcp", bool(state))
+        self._refresh_history_page()
+        return False
+
+    def _on_clear_history(self, _btn) -> None:
+        from ..history import store as history_store
+        dialog = Gtk.MessageDialog(
+            transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO, text="确定清空回眸历史吗？")
+        dialog.format_secondary_text("本机保存的全部转写文字记录将被删除，无法恢复（不会删除音频，因为从不保存音频）。")
+        resp = dialog.run()
+        dialog.destroy()
+        if resp == Gtk.ResponseType.YES:
+            history_store.clear_transcripts()
+            self.history_status.set_text("已清空回眸历史")
+            self._refresh_history_page()
+
     def _refresh_history_page(self) -> None:
+        if not hasattr(self, "history_box"):
+            return
+        from ..history import store as history_store
         _clear_box(self.history_box)
-        data = usage.load_usage()
-        sessions = list(reversed(data.get("voice_sessions", [])))[:40]
-        if not sessions:
-            lbl = Gtk.Label(label="还没有语音记录。按住遥控器语音键说一句话即可出现在这里。")
+        cfg = load_config()
+        enabled = bool(cfg.history.get("enabled", False))
+        if not enabled:
+            lbl = Gtk.Label(
+                label="回眸当前关闭。开启后，通过遥控器语音输入的最终文字会保存在本机 "
+                      "~/.local/share/sayall-linux/transcripts.sqlite（只存文字/时间/应用/时长，不存音频）。")
+            lbl.get_style_context().add_class("hint")
+            lbl.set_xalign(0.0)
+            lbl.set_line_wrap(True)
+            self.history_box.pack_start(lbl, False, False, 0)
+            self.history_box.show_all()
+            return
+        items = history_store.list_transcripts(limit=100)
+        if not items:
+            lbl = Gtk.Label(label="还没有回眸记录。开启后按住遥控器语音键说一句话，松手上屏后就会出现在这里。")
             lbl.get_style_context().add_class("hint")
             lbl.set_xalign(0.0)
             self.history_box.pack_start(lbl, False, False, 0)
-        for s in sessions:
-            row = Gtk.Box(spacing=10)
-            app = Gtk.Label(label=str(s.get("app", "未知应用")))
-            app.set_size_request(160, -1)
+        for it in items:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            card.get_style_context().add_class("card")
+            top = Gtk.Box(spacing=8)
+            app = Gtk.Label(label=str(it.get("app") or "未知应用"))
+            app.get_style_context().add_class("row-accent")
             app.set_xalign(0.0)
-            dur = Gtk.Label(label=usage.format_duration(float(s.get("seconds", 0.0))))
-            dur.get_style_context().add_class("row-accent")
-            dur.set_size_request(100, -1)
-            dur.set_xalign(0.0)
-            backend = s.get("backend", "")
-            be_lbl = Gtk.Label(label="豆包" if backend == "doubao" else "本地")
-            be_lbl.get_style_context().add_class("chip")
-            ts = Gtk.Label(label=str(s.get("ts", "")))
+            ts = Gtk.Label(label=str(it.get("ts", "")))
             ts.get_style_context().add_class("hint")
-            row.pack_start(app, False, False, 0)
-            row.pack_start(dur, False, False, 0)
-            row.pack_start(be_lbl, False, False, 0)
-            row.pack_end(ts, False, False, 0)
-            self.history_box.pack_start(row, False, False, 0)
+            ts.set_xalign(0.0)
+            dur = Gtk.Label(label=usage.format_duration(float(it.get("seconds", 0.0) or 0.0)))
+            dur.get_style_context().add_class("hint")
+            be = Gtk.Label(label="豆包" if it.get("backend") == "doubao" else "本地")
+            be.get_style_context().add_class("chip")
+            top.pack_start(app, False, False, 0)
+            top.pack_start(ts, False, False, 0)
+            top.pack_start(be, False, False, 0)
+            top.pack_end(dur, False, False, 0)
+            card.pack_start(top, False, False, 0)
+            text = Gtk.Label(label=str(it.get("text", "")))
+            text.set_xalign(0.0)
+            text.set_line_wrap(True)
+            text.set_max_width_chars(90)
+            text.set_selectable(True)
+            card.pack_start(text, False, False, 0)
+            self.history_box.pack_start(card, False, False, 0)
         self.history_box.show_all()
 
     # ── 页 9: 设置 ───────────────────────────────────────────────────────
@@ -1776,6 +1953,15 @@ class SettingsApp:
         row_auto.pack_end(self.autostart_switch, False, False, 0)
         general.pack_start(row_auto, False, False, 0)
 
+        row_svc = Gtk.Box(spacing=10)
+        svc_lbl = Gtk.Label(label="systemd 用户服务（推荐：登录自启 + 崩溃自动恢复）")
+        svc_lbl.set_xalign(0.0)
+        row_svc.pack_start(svc_lbl, True, True, 0)
+        b_svc = Gtk.Button(label="安装并启用 systemd 服务")
+        b_svc.connect("clicked", self._on_install_systemd)
+        row_svc.pack_end(b_svc, False, False, 0)
+        general.pack_start(row_svc, False, False, 0)
+
         row_desk = Gtk.Box(spacing=10)
         dl = Gtk.Label(label="桌面快捷方式")
         dl.set_xalign(0.0)
@@ -1840,6 +2026,12 @@ class SettingsApp:
         self.general_status.set_text(
             "开机自启动已开启（登录后自动启动后台守护服务）" if state else "开机自启动已关闭")
         return False
+
+    def _on_install_systemd(self, _btn) -> None:
+        from ..runtime_state import install_systemd_service
+        ok, msg = install_systemd_service()
+        self.general_status.set_text(("✓ " if ok else "失败: ") + msg)
+        self._refresh_settings()
 
     def _on_install_desktop(self, _btn) -> None:
         from ..runtime_state import install_desktop_shortcuts

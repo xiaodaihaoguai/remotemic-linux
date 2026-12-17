@@ -17,7 +17,9 @@ import time
 from .config import CONFIG_PATH, AppConfig, load_config
 from .device.atvv_session import ATVVSession, VoiceConfig
 from .device.ble_manager import BLEConfig, BLEManager
+from .audio.virtual_mic import VirtualMic
 from .device.hid_listener import GestureConfig, HIDListener
+from .history import store as history_store
 from .mapping.engine import MappingEngine
 from .platform import x11_injector
 from .runtime_state import write_status
@@ -60,6 +62,7 @@ class Daemon:
             should_delay_single=self.mapping.should_delay_single,
         )
         self.hud = Hud()
+        self.vmic = VirtualMic()
         self._streamer: StreamingTranscriber | None = None
         self._voice_active = False
 
@@ -99,8 +102,10 @@ class Daemon:
                 self.config = load_config(self.config.path)
                 self.stt.reload(self.config)
                 self.session.config.gain_db = self.config.gain_db
-                log.info("配置已热加载 (stt=%s gain=%.1fdB)",
-                         self.stt.effective_backend_name, self.session.config.gain_db)
+                self._sync_virtual_mic()
+                log.info("配置已热加载 (stt=%s gain=%.1fdB vmic=%s)",
+                         self.stt.effective_backend_name, self.session.config.gain_db,
+                         self.vmic.active)
             await asyncio.sleep(3.0)
 
     async def _on_profile_changed(self, profile_name: str) -> None:
@@ -121,6 +126,8 @@ class Daemon:
             self._voice_active = True
             self.hud.start()
             self.hud.show("正在听…")
+        if self.vmic.active:
+            self.vmic.feed(pcm)
         await self._streamer.feed(pcm)
 
     async def _on_partial_text(self, text: str) -> None:
@@ -153,6 +160,14 @@ class Daemon:
             log.warning("转写结果为空 (backend=%s meta=%s)", stt_result.backend, stt_result.meta)
             return
         log.info("转写完成 [%s]: %s", stt_result.backend, text)
+        if self.config.history.get("enabled", False):
+            try:
+                history_store.add_transcript(
+                    text=text, app=app_name or "unknown",
+                    seconds=result.duration_seconds,
+                    backend=stt_result.backend or self.stt.effective_backend_name)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("写入回眸历史失败: %s", exc)
         terminal = x11_injector.is_terminal(app_name)
         ok = x11_injector.paste_text(text, terminal=terminal)
         log.info("上屏 %s -> %s (terminal=%s)", "成功" if ok else "失败", app_name, terminal)
@@ -163,8 +178,16 @@ class Daemon:
             return
         await self.mapping.handle_gesture(logical, gesture)
 
+    def _sync_virtual_mic(self) -> None:
+        want = self.config.virtual_mic_enabled
+        if want and not self.vmic.active:
+            self.vmic.setup()
+        elif not want and self.vmic.active:
+            self.vmic.teardown()
+
     async def run(self) -> None:
         log.info("SayAll-Linux 守护进程启动 (device=%s)", self.config.address or "auto")
+        self._sync_virtual_mic()
         self._publish_status()
         tasks = [
             asyncio.create_task(self.ble.run_forever(), name="ble"),
@@ -182,6 +205,10 @@ class Daemon:
         finally:
             self.hud.stop()
             try:
+                self.vmic.teardown()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 write_status({"running": False, "ble_connected": False,
                               "voice_ready": False, "hid_connected": False})
             except Exception:  # noqa: BLE001
@@ -194,12 +221,31 @@ def main() -> int:
         format="%(asctime)s %(name)s %(levelname)s %(message)s",
         stream=sys.stdout,
     )
+    # 单实例锁: 防止桌面自启 / systemd / 手动启动产生多个实例争抢蓝牙
+    import fcntl
+    lock_dir = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    lock_path = os.path.join(lock_dir, "sayall-linux-daemon.lock")
+    lock_file = open(lock_path, "w")  # noqa: SIM115
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log.error("另一个 SayAll-Linux 守护进程已在运行, 本实例退出")
+        lock_file.close()
+        return 0
+    lock_file.write(str(os.getpid()))
+    lock_file.flush()
     config = load_config()
     daemon = Daemon(config)
     try:
         asyncio.run(daemon.run())
     except KeyboardInterrupt:
         log.info("退出")
+    finally:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+            lock_file.close()
+        except Exception:  # noqa: BLE001
+            pass
     return 0
 
 

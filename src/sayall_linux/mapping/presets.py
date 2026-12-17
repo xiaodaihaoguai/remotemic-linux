@@ -38,7 +38,8 @@ def build_presets() -> dict[str, Profile]:
     d.set("back", "long", Action.system("delete_to_line_start"))        # 长按删除到行首
     d.set("volume_up", "double", Action.system("page_up"))
     d.set("volume_down", "double", Action.system("page_down"))
-    d.set("menu", "single", Action.shortcut("ctrl+shift+p", "命令面板"))
+    d.set("menu", "single", Action.system("phrases_wheel"))
+    d.set("menu", "long", Action.system("phrases_wheel"))
     presets["default"] = d
 
     # ── terminal ─────────────────────────────────────────────────────
@@ -75,6 +76,7 @@ def build_presets() -> dict[str, Profile]:
         a.set("ok", "double", Action.shortcut("ctrl+Return", "Ctrl+回车"))
         a.set("menu", "single", Action.shortcut("ctrl+shift+p", "命令面板"))
         a.set("menu", "double", Action.shortcut("ctrl+n", "新建会话"))
+        a.set("menu", "long", Action.system("phrases_wheel"))
         presets[name] = a
 
     # ── chrome / 浏览器 ──────────────────────────────────────────────

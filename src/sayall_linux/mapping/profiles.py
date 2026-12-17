@@ -151,6 +151,11 @@ class ProfileStore:
             self.profiles["default"] = Profile(name="default")
         if not self.global_keys:
             self._init_global_defaults()
+        # 迁移/补齐新默认能力 (不覆盖用户已有配置)
+        self.global_keys.setdefault("tv", {}).setdefault("double", Action.system("app_switcher"))
+        for prof in self.profiles.values():
+            if "long" not in prof.keys.get("menu", {}):
+                prof.set("menu", "long", Action.system("phrases_wheel"))
         self.active = self.profiles.get(self._active_name) or self.profiles["default"]
         self._active_name = self.active.name
 
@@ -184,6 +189,7 @@ class ProfileStore:
             },
             "tv": {
                 "single": Action.system("alt_tab"),
+                "double": Action.system("app_switcher"),
                 "long": Action.mouse_toggle(),
             },
         }

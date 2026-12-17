@@ -187,3 +187,28 @@ def launch_detached(cmd: list[str]) -> bool:
         return True
     except OSError:
         return False
+
+
+def list_running_classes() -> list[str]:
+    """枚举当前 X11 顶层窗口的 WM_CLASS (小写去重, 保持窗口顺序)。"""
+    try:
+        dpy = _x_display()
+        root = dpy.screen().root
+        tree = root.query_tree()
+        out: list[str] = []
+        seen: set[str] = set()
+        for win in tree.children:
+            try:
+                wm = win.get_wm_class()
+            except Exception:  # noqa: BLE001
+                continue
+            if not wm:
+                continue
+            cls = (wm[1] or wm[0] or "").strip().lower()
+            if not cls or cls in seen:
+                continue
+            seen.add(cls)
+            out.append(cls)
+        return out
+    except Exception:  # noqa: BLE001
+        return []

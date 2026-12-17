@@ -43,6 +43,8 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "media_play_pause": ("播放 / 暂停", "XF86AudioPlay"),
     "media_prev": ("上一曲", "XF86AudioPrev"),
     "media_next": ("下一曲", "XF86AudioNext"),
+    "phrases_wheel": ("打开常用语轮盘", "__phrases_wheel__"),
+    "app_switcher": ("快速切换应用", "__app_switcher__"),
 }
 
 
@@ -203,6 +205,14 @@ class ActionExecutor:
             await asyncio.to_thread(x11_injector.mouse_scroll, 5)
         elif action_id == "scroll_down":
             await asyncio.to_thread(x11_injector.mouse_scroll, 5, down=True)
+        elif action_id == "phrases_wheel":
+            cb = self.callbacks.get("open_phrases_wheel")
+            if cb:
+                await cb()
+        elif action_id == "app_switcher":
+            cb = self.callbacks.get("open_app_switcher")
+            if cb:
+                await cb()
         elif action_id in SYSTEM_ACTIONS:
             _, keys = SYSTEM_ACTIONS[action_id]
             await asyncio.to_thread(x11_injector.send_keys, keys)

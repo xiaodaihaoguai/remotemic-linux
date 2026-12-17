@@ -89,12 +89,17 @@ mapping:
   rapid_delete_repeat_ms: 60
   rapid_delete_after_ms: 350
 
-history:  # 「回眸」本地历史
-  enabled: false          # 默认关闭, 与 SayAll 一致
-  db_path: "~/.local/share/sayall-linux/transcripts.sqlite"
+history:  # 「回眸」本地转写文字历史 (SQLite, 不保存音频)
+  enabled: false          # 默认关闭, 与 SayAll 一致; 设置 → 回眸 可开关
 
-mcp:      # 只读 stdio MCP Helper (对标 GetSayAll/sayall-mcp v1)
-  enabled: false
+mcp:      # 只读 stdio MCP Server (对标 GetSayAll/sayall-mcp v1)
+  enabled: false          # 设置 → 回眸 开启「本地 Agent 访问」
+  token: ""               # 可选访问令牌; 非空时 Agent 需传 SAYALL_MCP_TOKEN / --token
+
+audio:
+  virtual_mic:
+    # 可选: 把遥控器语音同时写入 PulseAudio 虚拟麦克风 SayAll_Mic (默认关)
+    enabled: false
 
 ui:
   tray: true

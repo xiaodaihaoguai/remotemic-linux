@@ -105,6 +105,12 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    """只读 stdio MCP Server (回眸历史查询)。"""
+    from .history.mcp_server import main as mcp_main
+    return mcp_main(getattr(args, "token", "") or "")
+
+
 def _cmd_launcher(args: argparse.Namespace) -> int:
     """安装桌面快捷方式图标 (并可选择开启开机自启动)。"""
     from .runtime_state import install_desktop_shortcuts, set_autostart
@@ -134,6 +140,9 @@ def main() -> int:
     p_l = sub.add_parser("install-launcher", help="创建桌面快捷方式图标")
     p_l.add_argument("--autostart", action="store_true", help="同时开启登录后自启动后台服务")
     p_l.set_defaults(func=_cmd_launcher)
+    p_mcp = sub.add_parser("mcp", help="只读 stdio MCP 服务 (回眸历史, 供 Agent 调用)")
+    p_mcp.add_argument("--token", default="", help="访问令牌 (config.yaml mcp.token 配置时必填)")
+    p_mcp.set_defaults(func=_cmd_mcp)
 
     args = parser.parse_args()
     if not hasattr(args, "func"):

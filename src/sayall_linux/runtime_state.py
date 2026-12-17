@@ -218,3 +218,62 @@ def set_autostart(enabled: bool) -> None:
             path.unlink()
         except OSError:
             pass
+
+
+# ── systemd 用户服务 ──────────────────────────────────────────────────────
+def systemd_unit_path() -> Path:
+    return Path.home() / ".config" / "systemd" / "user" / "sayall-linux.service"
+
+
+def write_systemd_unit() -> Path:
+    path = systemd_unit_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exec_path = str(VENV_BIN) if VENV_BIN.exists() else "python3 -m sayall_linux.daemon"
+    display = os.environ.get("DISPLAY", ":0")
+    xauth = os.environ.get("XAUTHORITY", "")
+    lines = [
+        "[Unit]",
+        "Description=SayAll-Linux RC003 voice bridge daemon",
+        "After=bluetooth.target graphical-session.target",
+        "",
+        "[Service]",
+        "Type=simple",
+        f"ExecStart={exec_path} run",
+        "Restart=on-failure",
+        "RestartSec=3",
+        f"Environment=DISPLAY={display}",
+    ]
+    if xauth:
+        lines.append(f"Environment=XAUTHORITY={xauth}")
+    lines += ["", "[Install]", "WantedBy=default.target", ""]
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def install_systemd_service() -> tuple[bool, str]:
+    """写入并启用 systemd --user 服务 (取代脱离终端启动)。"""
+    unit = write_systemd_unit()
+    try:
+        stop_daemon()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        subprocess.run(["systemctl", "--user", "daemon-reload"],
+                       capture_output=True, text=True, timeout=10)
+        res = subprocess.run(["systemctl", "--user", "enable", "--now", "sayall-linux.service"],
+                             capture_output=True, text=True, timeout=15)
+        if res.returncode == 0:
+            return True, f"systemd 用户服务已安装并启动: {unit}"
+        err = (res.stderr or res.stdout or "systemctl 调用失败").strip()
+        return False, err
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"systemctl 不可用: {exc}"
+
+
+def systemd_service_active() -> bool:
+    try:
+        res = subprocess.run(["systemctl", "--user", "is-active", "sayall-linux.service"],
+                             capture_output=True, text=True, timeout=5)
+        return res.stdout.strip() == "active"
+    except (OSError, subprocess.TimeoutExpired):
+        return False

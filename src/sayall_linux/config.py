@@ -79,6 +79,12 @@ class AppConfig:
     def history(self) -> dict[str, Any]:
         return dict(self.raw.get("history", {}))
 
+    @property
+    def virtual_mic_enabled(self) -> bool:
+        audio = self.raw.get("audio", {}) or {}
+        vm = audio.get("virtual_mic", {}) or {}
+        return bool(vm.get("enabled", False))
+
 
 def load_config(path: Path | None = None) -> AppConfig:
     """加载配置; 不存在则从示例生成。"""
