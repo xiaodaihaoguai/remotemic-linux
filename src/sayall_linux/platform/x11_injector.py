@@ -154,14 +154,48 @@ def _clipboard_set(text: str) -> None:
         pass
 
 
+def _visible_windows_with_class() -> list[tuple[int, str]]:
+    """当前可见顶层窗口 [(window_id, wm_class小写)] (最上层优先)。"""
+    try:
+        from Xlib import X
+        dpy = _x_display()
+        root = dpy.screen().root
+        out: list[tuple[int, str]] = []
+        for win in reversed(root.query_tree().children):
+            try:
+                if win.id == root.id:
+                    continue
+                if win.get_attributes().map_state != X.IsViewable:
+                    continue
+                wm = win.get_wm_class()
+                if not wm:
+                    continue
+                cls = (wm[1] or wm[0] or "").strip().lower()
+                if cls:
+                    out.append((int(win.id), cls))
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def activate_window_by_class(wm_class: str) -> bool:
-    """按 WM_CLASS 唤起已有窗口 (快速切换器用)。"""
-    out = _run(["xdotool", "search", "--class", wm_class])
-    if not out:
+    """按 WM_CLASS 唤起已有窗口 (优先精确匹配, 其次包含匹配; 避免 code 误中 zcode)。"""
+    target = (wm_class or "").strip().lower()
+    if not target:
         return False
-    for wid in out.splitlines():
-        if _run(["xdotool", "windowactivate", wid]):
-            return True
+    wins = _visible_windows_with_class()
+    exact = [wid for wid, cls in wins if cls == target]
+    partial = [wid for wid, cls in wins if cls != target and target in cls]
+    for wid in exact + partial:
+        try:
+            res = subprocess.run(["xdotool", "windowactivate", str(wid)],
+                                 capture_output=True, timeout=2.0)
+            if res.returncode == 0:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            continue
     return False
 
 

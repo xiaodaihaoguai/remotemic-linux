@@ -86,6 +86,13 @@ _SWITCHER_EXCLUDED = {
 # 常用语五向槽位对应的逻辑键
 WHEEL_SLOTS = ("up", "down", "left", "right", "ok")
 
+# 编码应用优先顺序 (切换器排序 & 一键轮换顺序): 只轮换这些工具
+APP_PRIORITY = [
+    "zcode", "qoder", "code", "cherrystudio", "codex", "cursor", "claude",
+    "opencode", "deepseek", "google-chrome", "chromium", "firefox",
+    "gnome-terminal", "alacritty", "kitty", "wezterm",
+]
+
 # 可按住连发的滚动/翻页动作 (对标 SayAll: 滚动、整页、半页可连发; 跳到顶/底不可连发)
 REPEATABLE_SCROLL_SYSTEM = {
     "scroll_up", "scroll_down", "page_up", "page_down",
@@ -109,6 +116,7 @@ class MappingEngine:
             "toggle_mouse_mode": self.toggle_mouse_mode,
             "open_phrases_wheel": self.open_phrases_wheel,
             "open_app_switcher": self.open_app_switcher,
+            "cycle_app": self.cycle_app,
             "focus_input": self.focus_input,
             "scroll_page": self.scroll_page,
         })
@@ -174,20 +182,31 @@ class MappingEngine:
         self.overlays.show_phrases(slots)
         log.info("常用语轮盘打开 (槽位: %s)", ", ".join(sorted(slots)) or "空")
 
-    # ── 浮层: 应用切换器 ─────────────────────────────────────────────────
-    async def open_app_switcher(self) -> None:
-        windows = await asyncio.to_thread(x11_injector.list_running_windows, True)
+    # ── 浮层: 应用切换器 / 编码应用一键轮换 ───────────────────────────────
+    @staticmethod
+    def _priority_rank(cls: str) -> int | None:
+        """编码应用优先级 (先精确匹配, 再包含匹配, 避免 code 误中 codex/zcode)。"""
+        for i, pref in enumerate(APP_PRIORITY):
+            if cls == pref:
+                return i
+        for i, pref in enumerate(APP_PRIORITY):
+            if pref in cls:
+                return i
+        return None
+
+    @classmethod
+    def _filter_app_windows(cls, windows: list[dict]) -> list[dict]:
         apps: list[dict] = []
         by_label: dict[str, int] = {}
         for win in windows:
-            cls = str(win.get("cls", ""))
-            if not cls or cls in _SWITCHER_EXCLUDED:
+            c = str(win.get("cls", ""))
+            if not c or c in _SWITCHER_EXCLUDED:
                 continue
-            if (cls.startswith("sogoupinyin") or cls.startswith("ibus")
-                    or cls.startswith("gsd-") or cls.startswith("xdg-desktop-portal")
-                    or cls.startswith("webkit")):
+            if (c.startswith("sogoupinyin") or c.startswith("ibus")
+                    or c.startswith("gsd-") or c.startswith("xdg-desktop-portal")
+                    or c.startswith("webkit")):
                 continue
-            label = APP_LABELS.get(cls, cls)
+            label = APP_LABELS.get(c, c)
             icon = win.get("icon")
             if label in by_label:
                 idx = by_label[label]
@@ -195,12 +214,44 @@ class MappingEngine:
                     apps[idx]["icon"] = icon
                 continue
             by_label[label] = len(apps)
-            apps.append({"cls": cls, "label": label, "icon": icon})
+            apps.append({"cls": c, "label": label, "icon": icon,
+                         "rank": cls._priority_rank(c)})
+        # 编码应用按优先级排在前, 其余保持原顺序
+        apps.sort(key=lambda a: (a["rank"] is None, a["rank"] if a["rank"] is not None else 999))
+        return apps
+
+    async def open_app_switcher(self) -> None:
+        windows = await asyncio.to_thread(x11_injector.list_running_windows, True)
+        apps = self._filter_app_windows(windows)
         self._switcher_apps = apps[:12]
         self._switcher_idx = 0
         self.overlay_mode = "switcher"
         self.overlays.show_switcher(self._switcher_apps, 0)
         log.info("应用切换器打开 (%d 个窗口)", len(self._switcher_apps))
+
+    async def cycle_app(self, step: int) -> None:
+        """系统动作: 在当前运行的编码工具之间循环切换 (step=+1 下一个 / -1 上一个)。"""
+        windows = await asyncio.to_thread(x11_injector.list_running_windows, False)
+        apps = self._filter_app_windows(windows)
+        cycle = [a for a in apps if a["rank"] is not None]
+        if len(cycle) < 2:
+            cycle = apps
+        if not cycle:
+            return
+        cur = (self.active_window or x11_injector.active_window_class() or "").strip().lower()
+        idx = -1
+        for i, a in enumerate(cycle):
+            c = a["cls"]
+            if cur and (cur == c or c in cur or cur in c):
+                idx = i
+                break
+        if idx < 0:
+            target = cycle[0] if step > 0 else cycle[-1]
+        else:
+            target = cycle[(idx + step) % len(cycle)]
+        ok = await asyncio.to_thread(x11_injector.activate_window_by_class, target["cls"])
+        log.info("切换编码应用 -> %s (%s) %s", target["label"], target["cls"],
+                 "成功" if ok else "失败")
 
     async def _handle_overlay_gesture(self, logical: str, gesture: str) -> None:
         mode = self.overlay_mode

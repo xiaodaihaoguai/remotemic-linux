@@ -48,6 +48,8 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "phrases_wheel": ("打开常用语轮盘", "__phrases_wheel__"),
     "app_switcher": ("快速切换应用", "__app_switcher__"),
     "focus_input": ("聚焦输入框", "__focus_input__"),
+    "cycle_next_app": ("切换到下一个编码应用", "__cycle_next_app__"),
+    "cycle_prev_app": ("切换到上一个编码应用", "__cycle_prev_app__"),
 }
 
 
@@ -234,6 +236,10 @@ class ActionExecutor:
             cb = self.callbacks.get("focus_input")
             if cb:
                 await cb()
+        elif action_id in ("cycle_next_app", "cycle_prev_app"):
+            cb = self.callbacks.get("cycle_app")
+            if cb:
+                await cb(1 if action_id == "cycle_next_app" else -1)
         elif action_id in ("page_up", "page_down"):
             cb = self.callbacks.get("scroll_page")
             if cb:

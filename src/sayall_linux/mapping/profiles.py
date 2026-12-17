@@ -151,11 +151,49 @@ class ProfileStore:
             self.profiles["default"] = Profile(name="default")
         if not self.global_keys:
             self._init_global_defaults()
-        # 迁移/补齐新默认能力 (不覆盖用户已有配置)
-        self.global_keys.setdefault("tv", {}).setdefault("double", Action.system("app_switcher"))
-        for prof in self.profiles.values():
+
+        # ── 迁移/补齐新默认能力 (只填缺失项或旧版默认值, 不覆盖用户自定义) ──
+        # 1) 现有方案从预设补齐新增手势 (如 ok 长按=聚焦输入框、音量双击翻页 等)
+        for pname, preset in (presets or {}).items():
+            prof = self.profiles.get(pname)
+            if prof is None:
+                continue
+            for key, gestures in preset.keys.items():
+                for gesture, act in gestures.items():
+                    if key not in prof.keys or gesture not in prof.keys[key]:
+                        prof.set(key, gesture, act)
             if "long" not in prof.keys.get("menu", {}):
                 prof.set("menu", "long", Action.system("phrases_wheel"))
+
+        # 2) Web Coding 专属方案: 旧默认 "下键双击=查找" → "返回键双击=查找 / 下键双击=向下翻页"
+        for name in ("zcode", "codex", "cherrystudio", "qoder", "vscode"):
+            prof = self.profiles.get(name)
+            if prof is None:
+                continue
+            dd = prof.action("down", "double")
+            if dd is not None and dd.kind == "shortcut" and dd.value == "ctrl+f":
+                prof.set("back", "double", dd)
+                prof.set("down", "double", Action.system("page_down"))
+            ld = prof.action("left", "double")
+            if ld is not None and ld.kind == "shortcut" and ld.value in ("ctrl+alt+Left", "ctrl+alt+Right"):
+                prof.set("left", "double", Action.system("tab_prev"))
+            rd = prof.action("right", "double")
+            if rd is not None and rd.kind == "shortcut" and rd.value in ("ctrl+alt+Right", "ctrl+alt+Left"):
+                prof.set("right", "double", Action.system("tab_next"))
+
+        # 3) 全局按键迁移: TV 单击旧默认 Alt+Tab → 编码应用轮换; 补齐 电源双击/主页长按
+        tv = self.global_keys.setdefault("tv", {})
+        if tv.get("single") is not None and tv["single"].kind == "system" and tv["single"].value == "alt_tab":
+            tv["single"] = Action.system("cycle_next_app")
+        tv.setdefault("double", Action.system("app_switcher"))
+        tv.setdefault("long", Action.mouse_toggle())
+        power = self.global_keys.setdefault("power", {})
+        power.setdefault("single", Action.shortcut("Escape", "Esc"))
+        power.setdefault("double", Action.system("cycle_prev_app"))
+        home = self.global_keys.setdefault("home", {})
+        home.setdefault("single", Action.system("show_desktop"))
+        home.setdefault("double", Action.system("esc"))
+        home.setdefault("long", Action.system("alt_tab"))
         self.active = self.profiles.get(self._active_name) or self.profiles["default"]
         self._active_name = self.active.name
 
@@ -182,13 +220,15 @@ class ProfileStore:
         self.global_keys = {
             "power": {
                 "single": Action.shortcut("Escape", "Esc"),
+                "double": Action.system("cycle_prev_app"),
             },
             "home": {
                 "single": Action.system("show_desktop"),
                 "double": Action.system("esc"),
+                "long": Action.system("alt_tab"),
             },
             "tv": {
-                "single": Action.system("alt_tab"),
+                "single": Action.system("cycle_next_app"),
                 "double": Action.system("app_switcher"),
                 "long": Action.mouse_toggle(),
             },

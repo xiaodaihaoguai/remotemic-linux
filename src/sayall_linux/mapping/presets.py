@@ -35,6 +35,7 @@ def build_presets() -> dict[str, Profile]:
     # ── default: 全场景直觉映射 ──────────────────────────────────────
     d = Profile(name="default")
     _arrows(d)
+    d.set("ok", "long", Action.system("focus_input"))                   # 长按聚焦输入框
     d.set("back", "long", Action.system("delete_to_line_start"))        # 长按删除到行首
     d.set("volume_up", "double", Action.system("page_up"))
     d.set("volume_down", "double", Action.system("page_down"))
@@ -66,14 +67,25 @@ def build_presets() -> dict[str, Profile]:
         "qoder": ["qoder"],
         "vscode": ["code", "vscode", "visual studio code"],
     }
+    # Web Coding 专属高频键位 (VS Code 系列快捷键通用):
+    #   上/下 双击 = 上/下翻页; 左/右 双击 = 上/下一个标签/会话;
+    #   确定 双击 = Ctrl+回车; 确定 长按 = 聚焦输入框;
+    #   返回 双击 = Ctrl+F 查找; 返回 长按 = 删除到行首;
+    #   菜单 单击 = 命令面板; 双击 = 新建会话; 长按 = 常用语轮盘;
+    #   音量 双击 = 上/下翻页
     for name, wm in ai_wm.items():
         a = Profile(name=name, wm_classes=wm)
         _arrows(a)
-        a.set("back", "long", Action.system("delete_to_line_start"))
-        a.set("down", "double", Action.shortcut("ctrl+f", "查找"))
-        a.set("left", "double", Action.shortcut("ctrl+alt+Left", "后退"))
-        a.set("right", "double", Action.shortcut("ctrl+alt+Right", "前进"))
+        a.set("up", "double", Action.system("page_up"))
+        a.set("down", "double", Action.system("page_down"))
+        a.set("left", "double", Action.system("tab_prev"))
+        a.set("right", "double", Action.system("tab_next"))
         a.set("ok", "double", Action.shortcut("ctrl+Return", "Ctrl+回车"))
+        a.set("ok", "long", Action.system("focus_input"))
+        a.set("back", "double", Action.shortcut("ctrl+f", "查找"))
+        a.set("back", "long", Action.system("delete_to_line_start"))
+        a.set("volume_up", "double", Action.system("page_up"))
+        a.set("volume_down", "double", Action.system("page_down"))
         a.set("menu", "single", Action.shortcut("ctrl+shift+p", "命令面板"))
         a.set("menu", "double", Action.shortcut("ctrl+n", "新建会话"))
         a.set("menu", "long", Action.system("phrases_wheel"))

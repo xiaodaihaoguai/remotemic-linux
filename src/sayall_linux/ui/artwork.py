@@ -54,17 +54,17 @@ def _rounded_rect(cr: cairo.Context, x: float, y: float, w: float, h: float, r: 
 
 
 def render_app_icon_png(path: Path = ICON_PNG_PATH, size: int = 256) -> Path:
-    """渲染高清晰深色圆角应用图标 (科技蓝麦克风遥控器)。"""
+    """生成应用图标: 深色圆角底 + 真实小米遥控器 2 Pro (RC003) 实物图。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
     cr = cairo.Context(surf)
     s = size / 256.0
     cr.scale(s, s)
 
-    # 圆角深色背景 + 顶部微弱蓝光渐变
+    # 圆角深色背景 + 轻微蓝光渐变
     _rounded_rect(cr, 8, 8, 240, 240, 52)
     bg = cairo.LinearGradient(0, 8, 0, 248)
-    bg.add_color_stop_rgb(0.0, 0.14, 0.19, 0.28)
+    bg.add_color_stop_rgb(0.0, 0.15, 0.20, 0.30)
     bg.add_color_stop_rgb(0.55, 0.10, 0.12, 0.16)
     bg.add_color_stop_rgb(1.0, 0.07, 0.09, 0.12)
     cr.set_source(bg)
@@ -73,48 +73,44 @@ def render_app_icon_png(path: Path = ICON_PNG_PATH, size: int = 256) -> Path:
     cr.set_line_width(3.0)
     cr.stroke()
 
-    # 中心迷你遥控器剪影 (银白渐变)
-    _rounded_rect(cr, 90, 44, 76, 168, 34)
-    rg = cairo.LinearGradient(90, 44, 166, 212)
-    rg.add_color_stop_rgb(0.0, 0.90, 0.93, 0.98)
-    rg.add_color_stop_rgb(0.5, 0.68, 0.74, 0.82)
-    rg.add_color_stop_rgb(1.0, 0.48, 0.53, 0.60)
-    cr.set_source(rg)
+    # 中心柔和蓝色光晕
+    glow = cairo.RadialGradient(128, 118, 8, 128, 118, 128)
+    glow.add_color_stop_rgba(0.0, 0.32, 0.58, 1.0, 0.20)
+    glow.add_color_stop_rgba(1.0, 0.32, 0.58, 1.0, 0.0)
+    cr.set_source(glow)
+    cr.rectangle(14, 14, 228, 228)
     cr.fill()
 
-    # 语音麦克风高亮蓝点 + 声波弧
-    cr.set_source_rgb(0.23, 0.56, 1.0)
-    cr.arc(128, 72, 11, 0, 2 * math.pi)
-    cr.fill()
-    cr.set_source_rgb(0.11, 0.14, 0.19)
-    cr.arc(128, 72, 5.5, 0, 2 * math.pi)
-    cr.fill()
-
-    # 方向环 + OK
-    cr.set_source_rgb(0.14, 0.16, 0.21)
-    cr.arc(128, 118, 25, 0, 2 * math.pi)
-    cr.fill()
-    cr.set_source_rgb(0.28, 0.32, 0.39)
-    cr.arc(128, 118, 13, 0, 2 * math.pi)
-    cr.fill()
-
-    # 底部 4 键点缀
-    cr.set_source_rgb(0.16, 0.18, 0.23)
-    for (bx, by, br) in [(111, 158, 9), (145, 158, 9), (111, 182, 9), (145, 182, 9)]:
-        cr.arc(bx, by, br, 0, 2 * math.pi)
+    photo = load_remote_surface()
+    if photo is not None:
+        target_h = 224.0
+        scale = target_h / PHOTO_H
+        dw = PHOTO_W * scale
+        dh = PHOTO_H * scale
+        x0 = 128.0 - dw / 2.0
+        y0 = 128.0 - dh / 2.0
+        # 投影
+        cr.save()
+        _rounded_rect(cr, x0 - 1.5, y0 + 5, dw + 3, dh, 14 * scale + 4)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.48)
         cr.fill()
-
-    # 两侧蓝色语音声波弧线
-    cr.set_source_rgba(0.35, 0.65, 1.0, 0.9)
-    cr.set_line_width(5.5)
-    cr.set_line_cap(cairo.LINE_CAP_ROUND)
-    for side in (-1, 1):
-        for rad in (28, 44):
-            a0 = (-0.52 if side == 1 else math.pi - 0.52)
-            a1 = (0.52 if side == 1 else math.pi + 0.52)
-            cr.new_sub_path()
-            cr.arc(128, 72, rad, a0, a1)
-            cr.stroke()
+        cr.restore()
+        # 真实遥控器实物图
+        cr.save()
+        cr.translate(x0, y0)
+        cr.scale(scale, scale)
+        cr.set_source_surface(photo, 0, 0)
+        try:
+            cr.get_source().set_filter(cairo.FILTER_GOOD)
+        except Exception:  # noqa: BLE001
+            pass
+        cr.paint()
+        cr.restore()
+    else:
+        # 兜底: 简化银色机身
+        _rounded_rect(cr, 100, 20, 56, 216, 14)
+        cr.set_source_rgb(0.78, 0.80, 0.82)
+        cr.fill()
 
     surf.write_to_png(str(path))
     return path
