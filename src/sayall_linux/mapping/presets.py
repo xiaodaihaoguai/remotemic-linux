@@ -74,6 +74,8 @@ def build_presets() -> dict[str, Profile]:
         _arrows(a)
         a.set("volume_up", "single", Action.system("scroll_up"))
         a.set("volume_down", "single", Action.system("scroll_down"))
+        a.set("volume_up", "long", Action.system("scroll_top"))          # 长按音量+ = 滚到顶部
+        a.set("volume_down", "long", Action.system("scroll_bottom"))     # 长按音量- = 滚到底部
         a.set("up", "long", Action.system("page_up"))
         a.set("down", "long", Action.system("page_down"))
         a.set("left", "long", Action.system("tab_prev"))

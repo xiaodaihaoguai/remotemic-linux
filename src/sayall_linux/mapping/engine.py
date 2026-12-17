@@ -15,7 +15,7 @@ from ..platform import x11_injector
 from ..stats import usage
 from ..ui.overlay import Overlays
 from .actions import ActionExecutor, MouseController
-from .focus_scroll import APP_PROFILES_PATH, FocusScrollStore
+from .focus_scroll import APP_PROFILES_PATH, FocusScrollStore, builtin_scroll_point
 from .presets import build_presets
 from .profiles import PROFILES_PATH, ProfileStore
 
@@ -156,20 +156,27 @@ class MappingEngine:
         if not self.store.custom_mapping_enabled and gesture != "long_press_repeat":
             return
         wm_class = self.active_window or x11_injector.active_window_class()
-        action = self.store.resolve_action(wm_class, logical, mapped)
-        repeat_gesture = gesture in ("long_press_start", "long_press_repeat")
-        if (action is None or action.kind == "disabled") and repeat_gesture:
-            # 按住连发: 优先沿用显式长按动作 (若它是可连发滚动/翻页动作);
-            # 否则若单击动作是可连发滚动/翻页动作也重复执行
-            single_act = self.store.resolve_action(wm_class, logical, "single")
-            if (single_act is not None and single_act.kind == "system"
-                    and single_act.value in REPEATABLE_SCROLL_SYSTEM):
-                action = single_act
-            elif gesture == "long_press_repeat":
-                long_act = self.store.resolve_action(wm_class, logical, "long")
-                if (long_act is not None and long_act.kind == "system"
-                        and long_act.value in REPEATABLE_SCROLL_SYSTEM):
-                    action = long_act
+        if gesture == "long_press_repeat":
+            # 按住连发仅对可连发滚动/翻页动作生效; 长按绑定的一次性动作
+            # (滚到顶/底/聚焦输入框/删除到行首/常用语等) 只在 long_press_start 执行一次。
+            long_act = self.store.resolve_action(wm_class, logical, "long")
+            if long_act is not None and long_act.kind != "disabled":
+                action = (long_act if long_act.kind == "system"
+                          and long_act.value in REPEATABLE_SCROLL_SYSTEM else None)
+            else:
+                single_act = self.store.resolve_action(wm_class, logical, "single")
+                action = (single_act if single_act is not None
+                          and single_act.kind == "system"
+                          and single_act.value in REPEATABLE_SCROLL_SYSTEM else None)
+        else:
+            action = self.store.resolve_action(wm_class, logical, mapped)
+            if (gesture == "long_press_start"
+                    and (action is None or action.kind == "disabled")):
+                # 未显式绑定长按时: 若单击是可连发滚动/翻页动作 (如音量滚动), 按住后连发
+                single_act = self.store.resolve_action(wm_class, logical, "single")
+                if (single_act is not None and single_act.kind == "system"
+                        and single_act.value in REPEATABLE_SCROLL_SYSTEM):
+                    action = single_act
         if action is None or action.kind == "disabled":
             log.debug("无映射: %s/%s (窗口 %s)", logical, mapped, wm_class or "?")
             return
@@ -379,7 +386,7 @@ class MappingEngine:
             await asyncio.to_thread(
                 x11_injector.send_keys, "Prior" if direction == "up" else "Next")
             return
-        rx, ry = 0.5, 0.5
+        rx, ry = builtin_scroll_point(wm)
         if prof and prof.scroll_point:
             rx, ry = float(prof.scroll_point[0]), float(prof.scroll_point[1])
         h = max(200, int(info.get("h", 800)))
@@ -388,14 +395,14 @@ class MappingEngine:
         elif kind == "half":
             ticks = max(2, int(round(h * 0.5 / PX_PER_WHEEL_TICK)))
         elif kind == "top":
-            ticks = 400
+            ticks = 1500
             direction = "up"
         elif kind == "bottom":
-            ticks = 400
+            ticks = 1500
             direction = "down"
         else:  # page
             ticks = max(4, min(40, int(round(h * 0.9 / PX_PER_WHEEL_TICK))))
-        ticks = max(1, min(600, ticks))
+        ticks = max(1, min(1500, ticks))
         ok = await asyncio.to_thread(
             x11_injector.wheel_scroll_at, rx, ry, ticks, direction == "down")
         log.info("翻页滚动 %s/%s: 滚轮 ticks=%d @(%.2f,%.2f) %s (%s)",

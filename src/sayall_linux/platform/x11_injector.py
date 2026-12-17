@@ -433,18 +433,22 @@ def wheel_scroll_at(rx: float, ry: float, ticks: int = 10, down: bool = False) -
     py = int(info["y"] + max(0.0, min(1.0, ry)) * info["h"])
     old_x, old_y = _pointer_pos()
     btn = "5" if down else "4"
-    n = max(1, min(600, int(ticks)))
+    n = max(1, min(1500, int(ticks)))
     _run(["xdotool", "mousemove", str(px), str(py)], timeout=2.0)
+    # 让应用 (尤其 Electron/Chromium 类, 如 ZCode) 处理完指针移动并命中滚动区域,
+    # 否则立刻发送滚轮/立刻移回指针会被忽略或滚到旧位置。
+    time.sleep(0.05)
     remaining = n
     while remaining > 0:
-        chunk = min(remaining, 40 if n > 20 else remaining)
-        delay = 12 if chunk <= 12 else 6
-        timeout = 2.0 + chunk * delay / 1000.0 + 1.0
+        chunk = min(remaining, 600)
+        delay = 12 if n <= 20 else 2
+        timeout = 2.0 + chunk * delay / 1000.0 + 2.0
         _run(["xdotool", "click", "--repeat", str(chunk), "--delay", str(delay), btn],
              timeout=timeout)
         remaining -= chunk
         if remaining > 0:
-            time.sleep(0.03)
+            time.sleep(0.02)
+    time.sleep(0.05)
     _run(["xdotool", "mousemove", str(old_x), str(old_y)], timeout=2.0)
     return True
 

@@ -212,10 +212,15 @@ def main() -> int:
     # 音量键当前行为检查
     z = store.profiles.get("zcode")
     zvol = z.keys.get("volume_up", {}) if z else {}
+    zvol_d = z.keys.get("volume_down", {}) if z else {}
     check("double" not in zvol and zvol.get("single") is not None
           and zvol["single"].value in ("scroll_up", "volume_up"),
           "zcode 音量键无双击冲突 (单击滚动/音量立即触发)",
           f"volume_up={ {g: a.display() for g, a in zvol.items()} }")
+    check(zvol.get("long") is not None and zvol["long"].value == "scroll_top"
+          and zvol_d.get("long") is not None and zvol_d["long"].value == "scroll_bottom",
+          "AI 方案音量键长按 = 滚到顶部/底部",
+          f"long={zvol.get('long')} / {zvol_d.get('long')}")
 
     # 方案匹配精确性 (短类名 st 不能误匹配 cherrystudio 等)
     match_cases = {

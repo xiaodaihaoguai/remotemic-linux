@@ -34,6 +34,22 @@ SCROLL_MODE_LABELS = {
     "keyboard": "键盘 PageUp/PageDown",
 }
 
+# 内置滚动区域预设 (归一化窗口坐标): 部分 Electron/聊天类 App 在窗口正中心的
+# 消息间隙/空白处不响应滚轮, 默认落在内容区。用户仍可在「聚焦与翻页」重新学习覆盖。
+BUILTIN_SCROLL_POINTS: dict[str, tuple[float, float]] = {
+    "zcode": (0.40, 0.50),   # 左侧边栏 ~17.5%、中间会话区 17.5%~60%
+}
+
+
+def builtin_scroll_point(wm_class: str) -> tuple[float, float]:
+    wm = (wm_class or "").strip().lower()
+    if wm in BUILTIN_SCROLL_POINTS:
+        return BUILTIN_SCROLL_POINTS[wm]
+    for cls, pt in BUILTIN_SCROLL_POINTS.items():
+        if len(cls) >= 3 and cls in wm:
+            return pt
+    return (0.5, 0.5)
+
 
 @dataclass
 class AppFocusScrollProfile:
@@ -57,7 +73,11 @@ class AppFocusScrollProfile:
     def scroll_summary(self) -> str:
         if self.scroll_mode == "keyboard":
             return "内置预设（键盘翻页）"
-        return "已学习" if self.scroll_point else "内置预设"
+        if self.scroll_point:
+            return "已学习"
+        if self.cls in BUILTIN_SCROLL_POINTS:
+            return "内置预设（内容区）"
+        return "内置预设"
 
     def status_line(self) -> str:
         return f"聚焦：{self.focus_summary()} · 翻页：{self.scroll_summary()}"

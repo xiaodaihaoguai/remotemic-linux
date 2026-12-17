@@ -184,6 +184,12 @@ class ProfileStore:
 
         self.active = self.profiles.get(self._active_name) or self.profiles["default"]
         self._active_name = self.active.name
+        # 迁移结果立即落盘, 防止旧进程/旧版本再次写回旧预设
+        if raw_version < PRESET_VERSION:
+            try:
+                self.save()
+            except OSError as exc:
+                log.warning("保存迁移后的 profiles.yaml 失败: %s", exc)
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
