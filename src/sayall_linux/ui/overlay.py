@@ -247,6 +247,54 @@ def _short(text: str, limit: int = 10) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+def _working_monitor_geo(w: int, h: int) -> tuple[int, int] | None:
+    """定位「工作屏幕」并返回窗口左上角坐标 (居中于该显示器)。
+
+    优先级: 前台窗口中心所在显示器 -> 鼠标指针所在显示器 -> 主显示器。
+    多显示器分屏时浮层不再被摆到两屏中间。
+    """
+    try:
+        import gi
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        monitor = None
+        # 1) 前台窗口中心所在显示器 (正在工作的屏幕)
+        try:
+            from ..platform import x11_injector
+            info = x11_injector.active_window_info()
+            if info and info.get("w") and info.get("h"):
+                monitor = display.get_monitor_at_point(
+                    int(info["x"] + info["w"] / 2.0),
+                    int(info["y"] + info["h"] / 2.0))
+        except Exception:  # noqa: BLE001
+            monitor = None
+        # 2) 指针所在显示器
+        if monitor is None:
+            try:
+                from ..platform import x11_injector
+                px, py = x11_injector._pointer_pos()
+                monitor = display.get_monitor_at_point(int(px), int(py))
+            except Exception:  # noqa: BLE001
+                monitor = None
+        # 3) 主显示器
+        if monitor is None:
+            try:
+                monitor = display.get_primary_monitor() or display.get_monitor(0)
+            except Exception:  # noqa: BLE001
+                monitor = None
+        if monitor is None:
+            return None
+        g = monitor.get_geometry()
+        return (g.x + max(0, (g.width - w) // 2),
+                g.y + max(0, (g.height - h) // 2))
+    except Exception as exc:  # noqa: BLE001
+        log.debug("定位工作显示器失败: %s", exc)
+        return None
+
+
 class Overlays:
     def __init__(self) -> None:
         self._win = None
@@ -325,14 +373,18 @@ class Overlays:
             return
         w, h = (620, 520) if mode == "phrases" else (560, 440)
         self._win.resize(w, h)
-        try:
-            from gi.repository import Gdk
-            screen = Gdk.Screen.get_default()
-            sw = screen.get_width()
-            sh = screen.get_height()
-            self._win.move(max(0, (sw - w) // 2), max(0, (sh - h) // 2))
-        except Exception:  # noqa: BLE001
-            pass
+        geo = _working_monitor_geo(w, h)
+        if geo is not None:
+            self._win.move(geo[0], geo[1])
+        else:
+            try:
+                from gi.repository import Gdk
+                screen = Gdk.Screen.get_default()
+                sw = screen.get_width()
+                sh = screen.get_height()
+                self._win.move(max(0, (sw - w) // 2), max(0, (sh - h) // 2))
+            except Exception:  # noqa: BLE001
+                pass
         self._area.set_size_request(w, h)
         self._area.queue_draw()
         self._win.show_all()
