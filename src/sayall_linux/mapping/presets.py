@@ -98,6 +98,7 @@ def build_presets() -> dict[str, Profile]:
     ])
     _arrows(c)
     c.set("back", "double", Action.shortcut("ctrl+t", "新标签"))
+    c.set("back", "long", Action.system("delete_to_line_start"))
     c.set("left", "double", Action.system("tab_prev"))
     c.set("right", "double", Action.system("tab_next"))
     c.set("volume_up", "double", Action.system("scroll_top"))
