@@ -41,6 +41,7 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "delete_to_line_start": ("删除到行首", "ctrl+u"),
     "show_desktop": ("显示桌面", "super+d"),
     "alt_tab": ("切换应用", "alt+Tab"),
+    "alt_tab_prev": ("Alt+Tab 反向", "shift+alt+Tab"),
     "overview": ("查看所有窗口", "Super_L"),
     "media_play_pause": ("播放 / 暂停", "XF86AudioPlay"),
     "media_prev": ("上一曲", "XF86AudioPrev"),
@@ -233,6 +234,13 @@ class ActionExecutor:
             cb = self.callbacks.get("open_phrases_wheel")
             if cb:
                 await cb()
+        elif action_id == "alt_tab":
+            # Alt+Tab 循环切换 (按住式): 引擎回调接管; 无回调时退化为单次 alt+Tab
+            cb = self.callbacks.get("alt_tab")
+            if cb:
+                await cb()
+            else:
+                await asyncio.to_thread(x11_injector.send_keys, "alt+Tab")
         elif action_id == "app_switcher":
             cb = self.callbacks.get("open_app_switcher")
             if cb:

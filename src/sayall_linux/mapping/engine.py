@@ -112,6 +112,7 @@ class MappingEngine:
             "cycle_app": self.cycle_app,
             "focus_input": self.focus_input,
             "scroll_page": self.scroll_page,
+            "alt_tab": self.start_alt_tab,
         })
         self.mouse = MouseController(
             speed=int(self.store.mouse.get("speed", 16)),
@@ -121,6 +122,9 @@ class MappingEngine:
         self._focus_task: Optional[asyncio.Task] = None
         self._stop = asyncio.Event()
         self._dock_nav: Optional[dict] = None      # 真实 Dock 导航状态 (非 None = dock 模式)
+        self._alttab_held = False                # Alt+Tab 按住式切换中
+        self._alttab_key = ""                    # 触发 Alt+Tab 的遥控器键
+        self._alttab_task: Optional[asyncio.Task] = None
         self.on_profile_changed = None
         self.active_window: str = ""
 
@@ -130,6 +134,8 @@ class MappingEngine:
             return logical in WHEEL_SLOTS
         if self.overlay_mode in ("switcher", "dock"):
             return False
+        if self._alttab_held:
+            return False
         wm = self.active_window or x11_injector.active_window_class()
         return self.store.should_delay_single(wm, logical)
 
@@ -138,7 +144,14 @@ class MappingEngine:
         if self.overlay_mode:
             await self._handle_overlay_gesture(logical, gesture)
             return
-        # 2. 鼠标模式拦截 (方向/点击键)
+        # 2. Alt+Tab 按住式切换拦截 (切换器弹出期间接管全部按键)
+        if self._alttab_held:
+            if gesture in ("press", "long_press_start"):
+                if not await self._handle_alttab_gesture(logical):
+                    return
+            else:
+                return
+        # 3. 鼠标模式拦截 (方向/点击键)
         if await self.mouse.handle(logical, gesture):
             if gesture == "press":
                 usage.record_key_press(logical, "鼠标模式")
@@ -176,6 +189,9 @@ class MappingEngine:
             return
         if gesture in ("press", "double", "long_press_start"):
             usage.record_key_press(logical, action.display())
+        if (action.kind == "system" and action.value == "alt_tab"
+                and gesture == "press"):
+            self._alttab_key = logical
         if gesture in ("double", "long_press_start"):
             log.info("手势 %s/%s -> %s", logical, gesture, action.display())
         await self.executor.execute(action)
@@ -477,6 +493,63 @@ class MappingEngine:
                                               int(nav["pointer"][1]))
                 except Exception as exc:  # noqa: BLE001
                     log.debug("恢复指针失败: %s", exc)
+
+    # ── Alt+Tab 按住式循环切换 (GNOME 原生应用切换器) ────────────────────
+    async def start_alt_tab(self) -> None:
+        """按住式 Alt+Tab: 按下 alt 并弹出系统切换器, 再按同一键循环下一个。"""
+        if self._alttab_held:
+            await asyncio.to_thread(x11_injector.send_keys, "Tab")
+            return
+        await asyncio.to_thread(x11_injector.send_key_event, "keydown", "alt")
+        await asyncio.to_thread(x11_injector.send_keys, "Tab")
+        self._alttab_held = True
+        self._start_alttab_watchdog()
+        log.info("Alt+Tab 切换器打开 (按住式: 再按同键=下一个, 左右=前后, OK=确认, 返回=取消)")
+
+    def _start_alttab_watchdog(self) -> None:
+        self._cancel_alttab_watchdog()
+        async def _wd() -> None:
+            await asyncio.sleep(15.0)
+            if self._alttab_held:
+                log.info("Alt+Tab 超时, 自动释放 alt")
+                await asyncio.to_thread(x11_injector.send_key_event, "keyup", "alt")
+                self._alttab_held = False
+                self._alttab_key = ""
+        self._alttab_task = asyncio.create_task(_wd())
+
+    def _cancel_alttab_watchdog(self) -> None:
+        if self._alttab_task is not None:
+            self._alttab_task.cancel()
+            self._alttab_task = None
+
+    def _release_alttab(self) -> None:
+        self._alttab_held = False
+        self._alttab_key = ""
+        self._cancel_alttab_watchdog()
+
+    async def _handle_alttab_gesture(self, logical: str) -> bool:
+        """Alt+Tab 切换器弹出期间的按键处理。返回 True = 松开 alt 后继续正常映射。"""
+        if logical == self._alttab_key or logical in ("right", "down"):
+            await asyncio.to_thread(x11_injector.send_keys, "Tab")
+            return False
+        if logical in ("left", "up"):
+            await asyncio.to_thread(x11_injector.send_keys, "shift+Tab")
+            return False
+        if logical == "ok":
+            await asyncio.to_thread(x11_injector.send_key_event, "keyup", "alt")
+            self._release_alttab()
+            log.info("Alt+Tab 确认切换")
+            return False
+        if logical in ("back", "menu", "home"):
+            await asyncio.to_thread(x11_injector.send_keys, "Escape")
+            await asyncio.to_thread(x11_injector.send_key_event, "keyup", "alt")
+            self._release_alttab()
+            log.info("Alt+Tab 取消")
+            return False
+        # 其他按键: 先松开 alt, 再按正常映射执行
+        await asyncio.to_thread(x11_injector.send_key_event, "keyup", "alt")
+        self._release_alttab()
+        return True
 
     def _close_overlay(self) -> None:
         if self._dock_nav is not None:

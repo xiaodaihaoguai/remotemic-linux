@@ -453,6 +453,11 @@ def wheel_scroll_at(rx: float, ry: float, ticks: int = 10, down: bool = False) -
     return True
 
 
+def send_key_event(op: str, key: str) -> bool:
+    """发送原始按键事件 (op ∈ keydown/keyup, 用于 Alt+Tab 按住式切换)。"""
+    return bool(_run(["xdotool", op, key], timeout=2.0))
+
+
 def move_pointer(x: int, y: int) -> bool:
     """移动鼠标指针到绝对坐标 (真实 Dock 导航用)。"""
     return bool(_run(["xdotool", "mousemove", str(int(x)), str(int(y))], timeout=2.0))

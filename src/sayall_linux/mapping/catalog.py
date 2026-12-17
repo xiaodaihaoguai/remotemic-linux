@@ -140,7 +140,8 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
     groups.append(CatalogGroup("system", "系统与媒体", [
         CatalogItem("切换应用", "Alt+Tab 列表 (方向键选, OK 确认)",
                     Action.system("app_switcher", "切换应用")),
-        _sys("系统 Alt+Tab", "alt_tab", "Alt+Tab"),
+        _sys("系统 Alt+Tab", "alt_tab", "Alt+Tab · 按住循环: 再按同键=下一个"),
+        _sys("Alt+Tab 反向", "alt_tab_prev", "Alt+Shift+Tab · 切到上一个"),
         _sys("显示桌面", "show_desktop", "Super+D"),
         _sc("关闭当前窗口", "alt+F4", "Alt+F4"),
         _sc("关闭窗口", "ctrl+w", "Ctrl+W"),
