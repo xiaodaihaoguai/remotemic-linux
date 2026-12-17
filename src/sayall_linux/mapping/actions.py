@@ -206,7 +206,12 @@ class ActionExecutor:
             log.warning("未知动作类型: %s", kind)
 
     async def _system(self, action_id: str) -> None:
-        if action_id in ("scroll_up", "scroll_down"):
+        if action_id == "delete_to_line_start":
+            # 通用实现: 选中到行首再删除 (VS Code/Electron/浏览器/GTK 输入框都生效;
+            # 旧实现 ctrl+u 在 VS Code 是撤销光标位置, 在浏览器/Electron 输入框无效)
+            await asyncio.to_thread(x11_injector.send_keys, "shift+Home")
+            await asyncio.to_thread(x11_injector.send_keys, "BackSpace")
+        elif action_id in ("scroll_up", "scroll_down"):
             cb = self.callbacks.get("scroll_page")
             if cb:
                 await cb("up" if action_id == "scroll_up" else "down", "scroll")

@@ -181,6 +181,22 @@ class ProfileStore:
             if rd is not None and rd.kind == "shortcut" and rd.value in ("ctrl+alt+Right", "ctrl+alt+Left"):
                 prof.set("right", "double", Action.system("tab_next"))
 
+        # 2.5) 「删除到行首」迁移: 旧 ctrl+u 快捷键 → 通用系统动作(shift+Home+BackSpace);
+        #      终端方案 返回长按=删除到行首(ctrl+u), 返回双击=中断(Ctrl+C)
+        for pname, prof in self.profiles.items():
+            bl = prof.action("back", "long")
+            if bl is not None and bl.kind == "shortcut" and bl.value == "ctrl+u":
+                if pname == "terminal":
+                    bl.meta["name"] = "删除到行首"
+                else:
+                    prof.set("back", "long", Action.system("delete_to_line_start"))
+        term = self.profiles.get("terminal")
+        if term is not None:
+            bl = term.action("back", "long")
+            if bl is not None and bl.kind == "shortcut" and bl.value == "ctrl+c":
+                term.set("back", "double", Action.shortcut("ctrl+c", "中断 (Ctrl+C)"))
+                term.set("back", "long", Action.shortcut("ctrl+u", "删除到行首"))
+
         # 3) 全局按键迁移: TV 单击旧默认 Alt+Tab → 编码应用轮换; 补齐 电源双击/主页长按
         tv = self.global_keys.setdefault("tv", {})
         if tv.get("single") is not None and tv["single"].kind == "system" and tv["single"].value == "alt_tab":

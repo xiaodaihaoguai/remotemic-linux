@@ -169,6 +169,8 @@ class MappingEngine:
             return
         if gesture in ("press", "double", "long_press_start"):
             usage.record_key_press(logical, action.display())
+        if gesture in ("double", "long_press_start"):
+            log.info("手势 %s/%s -> %s", logical, gesture, action.display())
         await self.executor.execute(action)
 
     # ── 浮层: 常用语轮盘 ─────────────────────────────────────────────────

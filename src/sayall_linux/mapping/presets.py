@@ -49,7 +49,8 @@ def build_presets() -> dict[str, Profile]:
         "tilix", "konsole", "terminator", "xfce4-terminal", "foot", "st",
     ])
     _arrows(t)
-    t.set("back", "long", Action.shortcut("ctrl+c", "中断 (Ctrl+C)"))
+    t.set("back", "double", Action.shortcut("ctrl+c", "中断 (Ctrl+C)"))
+    t.set("back", "long", Action.shortcut("ctrl+u", "删除到行首"))
     t.set("left", "double", Action.shortcut("ctrl+Left", "词左跳"))
     t.set("right", "double", Action.shortcut("ctrl+Right", "词右跳"))
     t.set("up", "double", Action.system("page_up"))
