@@ -605,7 +605,7 @@ class SettingsApp:
             al = Gtk.Label(label="无动作")
             al.get_style_context().add_class("gesture-action-none")
             al.set_ellipsize(Pango.EllipsizeMode.END)
-            al.set_max_width_chars(11)
+            al.set_max_width_chars(13)
             bv.pack_start(gl, False, False, 0)
             bv.pack_start(al, False, False, 0)
             btn.add(bv)
@@ -657,7 +657,18 @@ class SettingsApp:
         ctx.remove_class("gesture-action")
         ctx.remove_class("gesture-action-none")
         if act is not None and act.kind != "disabled":
-            lbl.set_text(act.display())
+            text = act.display()
+            # 动作名过长时缩小字号保证单行完整显示 (如「切换下一个 AI 工具」)
+            if len(text) > 10:
+                size = "7200"
+            elif len(text) > 8:
+                size = "8000"
+            else:
+                size = ""
+            if size:
+                lbl.set_markup(f"<span size='{size}'>{GLib.markup_escape_text(text)}</span>")
+            else:
+                lbl.set_text(text)
             ctx.add_class("gesture-action")
         else:
             lbl.set_text("无动作")
@@ -699,9 +710,60 @@ class SettingsApp:
                 self.store.global_keys.setdefault(logical, {})[gesture] = result
             else:
                 self.store.profiles[self.current_profile].set(logical, gesture, result)
+                # 编辑 default 方案时: 其他 App 方案里同一按键手势绑定着别的动作,
+                # 会覆盖 default — 询问是否一并覆盖, 避免「设置了却不生效」。
+                if (self.current_profile == "default" and result.kind != "disabled"
+                        and gesture != "long_repeat"):
+                    overrides = [
+                        (name, prof.action(logical, gesture).display())
+                        for name, prof in self.store.profiles.items()
+                        if name != "default" and prof.has_gesture(logical, gesture)
+                    ]
+                    if overrides:
+                        self.store.save()
+                        self._refresh_keys_page()
+                        self._ask_apply_to_all(logical, gesture, result, overrides)
+                        return
             self.store.save()
             self._refresh_keys_page()
         dialog.destroy()
+
+    def _ask_apply_to_all(self, logical: str, gesture: str, result: Action,
+                          overrides: list[tuple[str, str]]) -> None:
+        """default 方案改动被其他方案覆盖时的提示: 选择仅默认方案或全部覆盖。"""
+        shown = "、".join(f"{n}（{d}）" for n, d in overrides[:3])
+        if len(overrides) > 3:
+            shown += f" 等 {len(overrides)} 个方案"
+        ask = Gtk.Dialog(title="其他方案覆盖了此按键", transient_for=self.win, modal=True)
+        ask.add_buttons("仅默认方案", Gtk.ResponseType.CANCEL,
+                        "全部覆盖", Gtk.ResponseType.OK)
+        ask.set_default_size(480, 170)
+        box = ask.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_top(14)
+        box.set_margin_start(14)
+        box.set_margin_end(14)
+        lbl = Gtk.Label()
+        lbl.set_markup(
+            f"<span foreground='#ecedef'>你现在编辑的是 <b>default</b> 方案；而"
+            f"「{KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)}」"
+            f"在其他方案里绑定了别的动作：{GLib.markup_escape_text(shown)}。\n"
+            f"在这些 App 里按键时会执行它们自己的动作，而不是"
+            f"「{GLib.markup_escape_text(result.display())}」。</span>\n"
+            "<span foreground='#8b919a'>选择「全部覆盖」让所有方案都改成"
+            f"「{GLib.markup_escape_text(result.display())}」。</span>")
+        lbl.set_xalign(0.0)
+        lbl.set_line_wrap(True)
+        box.pack_start(lbl, True, True, 0)
+        ask.show_all()
+        if ask.run() == Gtk.ResponseType.OK:
+            for name, _d in overrides:
+                prof = self.store.profiles.get(name)
+                if prof is not None:
+                    prof.set(logical, gesture, result)
+            self.store.save()
+            self._refresh_keys_page()
+        ask.destroy()
 
     def _on_custom_toggle(self, _switch, state: bool) -> bool:
         self.store.custom_mapping_enabled = bool(state)
