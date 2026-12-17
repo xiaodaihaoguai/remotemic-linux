@@ -247,12 +247,8 @@ def _short(text: str, limit: int = 10) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _working_monitor_geo(w: int, h: int) -> tuple[int, int] | None:
-    """定位「工作屏幕」并返回窗口左上角坐标 (居中于该显示器)。
-
-    优先级: 前台窗口中心所在显示器 -> 鼠标指针所在显示器 -> 主显示器。
-    多显示器分屏时浮层不再被摆到两屏中间。
-    """
+def _working_monitor():
+    """「工作屏幕」显示器: 前台窗口中心所在 -> 鼠标指针所在 -> 主显示器。"""
     try:
         import gi
         gi.require_version("Gdk", "3.0")
@@ -261,7 +257,6 @@ def _working_monitor_geo(w: int, h: int) -> tuple[int, int] | None:
         if display is None:
             return None
         monitor = None
-        # 1) 前台窗口中心所在显示器 (正在工作的屏幕)
         try:
             from ..platform import x11_injector
             info = x11_injector.active_window_info()
@@ -271,7 +266,6 @@ def _working_monitor_geo(w: int, h: int) -> tuple[int, int] | None:
                     int(info["y"] + info["h"] / 2.0))
         except Exception:  # noqa: BLE001
             monitor = None
-        # 2) 指针所在显示器
         if monitor is None:
             try:
                 from ..platform import x11_injector
@@ -279,20 +273,84 @@ def _working_monitor_geo(w: int, h: int) -> tuple[int, int] | None:
                 monitor = display.get_monitor_at_point(int(px), int(py))
             except Exception:  # noqa: BLE001
                 monitor = None
-        # 3) 主显示器
         if monitor is None:
             try:
                 monitor = display.get_primary_monitor() or display.get_monitor(0)
             except Exception:  # noqa: BLE001
                 monitor = None
-        if monitor is None:
-            return None
-        g = monitor.get_geometry()
-        return (g.x + max(0, (g.width - w) // 2),
-                g.y + max(0, (g.height - h) // 2))
+        return monitor
     except Exception as exc:  # noqa: BLE001
         log.debug("定位工作显示器失败: %s", exc)
         return None
+
+
+def _working_monitor_geo(w: int, h: int) -> tuple[int, int] | None:
+    """浮层窗口左上角坐标 (居中于工作显示器)。"""
+    mon = _working_monitor()
+    if mon is None:
+        return None
+    g = mon.get_geometry()
+    return (g.x + max(0, (g.width - w) // 2),
+            g.y + max(0, (g.height - h) // 2))
+
+
+def _dock_bottom_geo(w: int, h: int) -> tuple[int, int] | None:
+    """Dock 应用条左上角坐标: 工作显示器底部居中 (对齐快捷启动栏位置)。"""
+    mon = _working_monitor()
+    if mon is None:
+        return None
+    g = mon.get_geometry()
+    return (g.x + max(0, (g.width - w) // 2),
+            g.y + max(0, g.height - h - 8))
+
+
+def _surface_for_spec(spec: str):
+    """按 .desktop Icon= 值 (路径/主题名) 解析 64px 图标 surface。"""
+    if not spec:
+        return None
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf, Gtk
+        from pathlib import Path
+        pix = None
+        if spec.startswith("/"):
+            if Path(spec).exists():
+                try:
+                    pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(spec, 64, 64, True)
+                except Exception:  # noqa: BLE001
+                    pix = None
+        else:
+            theme = Gtk.IconTheme.get_default()
+            if theme.has_icon(spec):
+                try:
+                    pix = theme.load_icon(spec, 64, 0)
+                except Exception:  # noqa: BLE001
+                    pix = None
+        if pix is None:
+            for base in (Path("/usr/share/icons"),
+                         Path.home() / ".local" / "share" / "icons",
+                         Path("/usr/share/pixmaps")):
+                if not base.exists():
+                    continue
+                for pat in (f"*/apps/{spec}.png", f"*/apps/{spec}.svg",
+                            f"{spec}.png", f"{spec}.svg"):
+                    hits = list(base.glob(pat))
+                    if hits:
+                        try:
+                            pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                                str(hits[0]), 64, 64, True)
+                        except Exception:  # noqa: BLE001
+                            pix = None
+                        break
+                if pix is not None:
+                    break
+        if pix is not None:
+            return _pixbuf_to_surface(pix)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
 
 
 class Overlays:
@@ -304,6 +362,7 @@ class Overlays:
         self._slots: dict[str, dict] = {}
         self._apps: list[dict] = []
         self._index = 0
+        self._dock_icon_cache: dict[str, object] = {}
 
     # ── 公共 API (任意线程) ──────────────────────────────────────────────
     def show_phrases(self, slots: dict[str, dict]) -> None:
@@ -326,6 +385,19 @@ class Overlays:
         host.call(self._do_show, "switcher")
 
     def update_switcher(self, index: int, apps: list[dict] | None = None) -> None:
+        self.update_dock(index, apps)
+
+    def show_dock(self, apps: list[dict], index: int = 0) -> None:
+        host = get_host()
+        if not host.ensure():
+            return
+        self._mode = "dock"
+        self._apps = list(apps)
+        self._index = max(0, min(index, max(0, len(apps) - 1)))
+        self._built.clear()
+        host.call(self._do_show, "dock")
+
+    def update_dock(self, index: int, apps: list[dict] | None = None) -> None:
         if apps is not None:
             self._apps = list(apps)
         self._index = max(0, min(index, max(0, len(self._apps) - 1)))
@@ -371,9 +443,18 @@ class Overlays:
         self._ensure_window()
         if self._win is None:
             return
-        w, h = (620, 520) if mode == "phrases" else (560, 440)
+        if mode in ("dock", "switcher"):
+            # Dock 风格应用条: 宽度随应用数量伸缩, 吸附在工作屏幕底部
+            n = max(1, len(self._apps))
+            mon = _working_monitor()
+            maxw = max(200, int(mon.get_geometry().width) - 24) if mon is not None else 1500
+            w = max(120, min(maxw, 36 + n * 70))
+            h = 132
+            geo = _dock_bottom_geo(w, h)
+        else:
+            w, h = (620, 520) if mode == "phrases" else (560, 440)
+            geo = _working_monitor_geo(w, h)
         self._win.resize(w, h)
-        geo = _working_monitor_geo(w, h)
         if geo is not None:
             self._win.move(geo[0], geo[1])
         else:
@@ -408,8 +489,8 @@ class Overlays:
         cr.stroke()
         if self._mode == "phrases":
             self._draw_phrases(cr, w, h)
-        elif self._mode == "switcher":
-            self._draw_switcher(cr, w, h)
+        elif self._mode in ("switcher", "dock"):
+            self._draw_dock(cr, w, h)
         return False
 
     # ── 常用语五向轮盘 ───────────────────────────────────────────────────
@@ -471,58 +552,84 @@ class Overlays:
         else:
             _text(cr, "未分配", cx, cy + 6, 80, 10.5, MUTED)
 
-    # ── 应用快速切换器 ───────────────────────────────────────────────────
-    def _draw_switcher(self, cr, w: int, h: int) -> None:
-        _text(cr, "切换应用", w / 2.0, 34, w - 60, 17, TEXT, bold=True)
-        _text(cr, "方向键选择 · OK 切换 · 返回关闭", w / 2.0, 62, w - 60, 9.5, MUTED)
+    # ── Dock 风格应用条 (对齐桌面快捷启动栏) ───────────────────────────
+    def _draw_dock(self, cr, w: int, h: int) -> None:
         apps = self._apps
+        n = max(1, len(apps))
         if not apps:
-            _text(cr, "没有检测到运行中的应用窗口", w / 2.0, h / 2.0, w - 80, 12, MUTED)
+            _text(cr, "快捷启动栏为空", w / 2.0, h / 2.0, w - 40, 12, MUTED)
             return
-        row_h = 46.0
-        gap = 8.0
-        top = 96.0
-        max_rows = max(1, int((h - top - 26) // (row_h + gap)))
-        start = 0
-        if len(apps) > max_rows:
-            start = max(0, min(self._index - max_rows // 2, len(apps) - max_rows))
-        for row_i, app in enumerate(apps[start:start + max_rows]):
-            gi_idx = start + row_i
-            y = top + row_i * (row_h + gap)
-            x = 26.0
-            rw = w - 52.0
-            _rr(cr, x, y, rw, row_h, 10)
-            if gi_idx == self._index:
-                cr.set_source_rgb(*CARD_SEL)
-                cr.fill_preserve()
-                cr.set_source_rgb(*ACCENT)
-                cr.set_line_width(1.6)
-                cr.stroke()
-            else:
-                cr.set_source_rgb(*CARD)
+        bar_y = h - 102.0
+        bar_h = 94.0
+        grad = cairo.LinearGradient(0, bar_y, 0, bar_y + bar_h)
+        grad.add_color_stop_rgba(0.0, BG[0], BG[1], BG[2], 0.97)
+        grad.add_color_stop_rgba(1.0, 0.058, 0.067, 0.087, 0.97)
+        _rr(cr, 2.0, bar_y, w - 4.0, bar_h, 20)
+        cr.set_source(grad)
+        cr.fill_preserve()
+        cr.set_source_rgba(BORDER[0], BORDER[1], BORDER[2], 0.5)
+        cr.set_line_width(1.2)
+        cr.stroke()
+
+        step = (w - 16.0) / n
+        for i, app in enumerate(apps):
+            cx = 8.0 + step * (i + 0.5)
+            cy = bar_y + bar_h / 2.0 - 4.0
+            sel = (i == self._index)
+            surf = self._dock_icon(app)
+            size = 58.0 if sel else 48.0
+            if sel:
+                cr.arc(cx, cy, size / 2.0 + 7.0, 0, 2 * math.pi)
+                cr.set_source_rgba(ACCENT[0], ACCENT[1], ACCENT[2], 0.16)
                 cr.fill()
-            # 应用图标 (WM 图标优先, 兜底 .desktop/主题; 再兜底字母方块)
-            icon = app.get("icon")
-            if icon is None and app.get("cls"):
-                icon = _fallback_icon_surface(str(app.get("cls")))
-            isize = 28.0
-            ix = x + 16.0
-            iy = y + (row_h - isize) / 2.0
-            if icon is not None:
-                _draw_surface(cr, icon, ix, iy, isize)
+                cr.arc(cx, cy, size / 2.0 + 7.0, 0, 2 * math.pi)
+                cr.set_source_rgba(ACCENT[0], ACCENT[1], ACCENT[2], 0.85)
+                cr.set_line_width(1.8)
+                cr.stroke()
+                self._draw_dock_bubble(cr, cx, w, str(app.get("label", "")))
+            if surf is not None:
+                _draw_surface(cr, surf, cx - size / 2.0, cy - size / 2.0, size)
             else:
-                cr.new_sub_path()
-                _rr(cr, ix, iy, isize, isize, 7)
-                cr.set_source_rgb(0.26, 0.29, 0.35)
+                _rr(cr, cx - size / 2.0, cy - size / 2.0, size, size, size * 0.24)
+                cr.set_source_rgb(0.27, 0.30, 0.36)
                 cr.fill()
                 ch = str(app.get("label", "?"))[:1].upper()
-                _text(cr, ch, ix + isize / 2.0, iy + isize / 2.0, isize, 11, TEXT, bold=True)
-            _text(cr, str(app.get("label", "")), ix + isize + 12, y + row_h / 2.0,
-                  rw - 150 - isize - 16, 12.5,
-                  TEXT if gi_idx == self._index else MUTED,
-                  bold=(gi_idx == self._index), align_center=False)
-            if gi_idx == self._index:
-                _text(cr, "OK 切换", x + rw - 44, y + row_h / 2.0, 60, 9.5,
-                      ACCENT, bold=True)
-        if len(apps) > 1:
-            _text(cr, f"{self._index + 1} / {len(apps)}", w - 46, h - 20, 70, 9, MUTED)
+                _text(cr, ch, cx, cy, size, 15, TEXT, bold=True)
+            if app.get("running"):
+                cr.arc(cx, bar_y + bar_h - 9.0, 3.0, 0, 2 * math.pi)
+                if sel:
+                    cr.set_source_rgb(*ACCENT)
+                else:
+                    cr.set_source_rgba(0.65, 0.68, 0.73, 0.9)
+                cr.fill()
+
+    def _draw_dock_bubble(self, cr, cx: float, w: float, label: str) -> None:
+        cr.select_font_face("Noto Sans CJK SC")
+        cr.set_font_size(10.5)
+        tw = cr.text_extents(label).width
+        bw = min(tw + 26.0, w - 24.0)
+        bx = max(12.0, min(cx - bw / 2.0, w - bw - 12.0))
+        by, bh = 10.0, 28.0
+        _rr(cr, bx, by, bw, bh, 14)
+        cr.set_source_rgba(0.10, 0.12, 0.15, 0.96)
+        cr.fill_preserve()
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        _text(cr, label, bx + bw / 2.0, by + bh / 2.0, bw - 8.0, 10.5, TEXT, bold=True)
+
+    def _dock_icon(self, app: dict):
+        key = app.get("cls") or ("spec:" + str(app.get("icon")))
+        if key in self._dock_icon_cache:
+            return self._dock_icon_cache[key]
+        surf = None
+        icon = app.get("icon")
+        if icon is not None and not isinstance(icon, str):
+            surf = icon                      # 已解码的 _NET_WM_ICON surface
+        elif isinstance(icon, str) and icon:
+            surf = _surface_for_spec(icon)
+        if surf is None and app.get("cls"):
+            surf = _fallback_icon_surface(str(app["cls"]))
+        self._dock_icon_cache[key] = surf
+        return surf
+

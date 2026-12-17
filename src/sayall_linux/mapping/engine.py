@@ -120,6 +120,7 @@ class MappingEngine:
         )
         self._focus_task: Optional[asyncio.Task] = None
         self._stop = asyncio.Event()
+        self._dock_nav: Optional[dict] = None      # 真实 Dock 导航状态 (非 None = dock 模式)
         self.on_profile_changed = None
         self.active_window: str = ""
 
@@ -127,7 +128,7 @@ class MappingEngine:
         # 常用语轮盘打开时: 五向键延迟以区分单击(中文)/双击(英文)
         if self.overlay_mode == "phrases":
             return logical in WHEEL_SLOTS
-        if self.overlay_mode == "switcher":
+        if self.overlay_mode in ("switcher", "dock"):
             return False
         wm = self.active_window or x11_injector.active_window_class()
         return self.store.should_delay_single(wm, logical)
@@ -257,14 +258,78 @@ class MappingEngine:
                             "label": str(tool.get("name") or match["label"])})
         return targets
 
+    def _build_dock_items(self, windows: list[dict], favs: list[dict]) -> list[dict]:
+        """快捷启动栏应用条: 桌面快捷启动栏固定应用在前, 运行中的已启用 AI 工具补充在后。"""
+        items: list[dict] = []
+        seen_labels: set[str] = set()
+        seen_cls: set[str] = set()
+
+        def _push(item: dict) -> None:
+            items.append(item)
+            seen_labels.add(str(item.get("label", "")).lower())
+            if item.get("cls"):
+                seen_cls.add(str(item["cls"]))
+
+        for f in favs[:12]:
+            name = str(f.get("name", "")).strip()
+            wm = str(f.get("wm_class", "")).strip().lower()
+            match = None
+            for win in windows:
+                c = str(win.get("cls", "")).strip()
+                if not c:
+                    continue
+                if wm and (c == wm or (len(wm) >= 3 and wm in c)
+                           or (len(c) >= 3 and c in wm)):
+                    match = win
+                    break
+                if name and APP_LABELS.get(c, c).lower() == name.lower():
+                    match = win
+                    break
+            if match is not None:
+                _push({"label": name or match["cls"], "cls": match["cls"],
+                       "icon": match.get("icon"), "launch": None, "running": True})
+            elif name:
+                _push({"label": name, "cls": None,
+                       "icon": str(f.get("icon", "")),
+                       "launch": str(f.get("id", "")), "running": False})
+        for t in self.cycle_targets(windows):
+            if t["cls"] in seen_cls or t["label"].lower() in seen_labels:
+                continue
+            icon = next((w.get("icon") for w in windows
+                         if w.get("cls") == t["cls"]), None)
+            _push({"label": t["label"], "cls": t["cls"], "icon": icon,
+                   "launch": None, "running": True})
+            if len(items) >= 14:
+                break
+        return items[:14]
+
     async def open_app_switcher(self) -> None:
+        """快速切换应用: 直接在真实桌面 Dock 上左右选择 (GNOME 概览里的 Dock)。
+
+        GNOME 42 的 Dock 没有键盘焦点导航, 这里用鼠标式导航: Super 打开概览 ->
+        截图识别真实 Dock 图标位置 -> 遥控器左右键移动指针 (Dock 自身悬停高亮
+        + 名称气泡) -> OK 点击打开/切换。识别失败时回退到 Dock 风格浮层。
+        """
+        from ..platform import desktop_apps
+        nav = await asyncio.to_thread(desktop_apps.DockNav.prepare, x11_injector)
+        if nav is not None:
+            self._dock_nav = nav
+            self.overlay_mode = "dock"
+            log.info("真实 Dock 导航开启 (%d 个图标, 悬停 #%d)",
+                     len(nav["icons"]), nav["idx"])
+            return
+        # 回退: Dock 风格浮层
         windows = await asyncio.to_thread(x11_injector.list_running_windows, True)
-        apps = self._filter_app_windows(windows)
-        self._switcher_apps = apps[:12]
+        favs = await asyncio.to_thread(desktop_apps.favorite_apps)
+        items = self._build_dock_items(windows, favs)
+        if not items:
+            log.info("应用切换器: 快捷启动栏为空且没有运行中的应用")
+            return
+        self._switcher_apps = items
         self._switcher_idx = 0
         self.overlay_mode = "switcher"
-        self.overlays.show_switcher(self._switcher_apps, 0)
-        log.info("应用切换器打开 (%d 个窗口)", len(self._switcher_apps))
+        self.overlays.show_dock(items, 0)
+        log.info("应用切换器打开 (Dock 浮层回退, %d 项)", len(items))
 
     async def cycle_app(self, step: int) -> None:
         """系统动作「切换下一个/上一个 AI 工具」: 仅在自定义并启用的 AI 工具间轮换。"""
@@ -299,6 +364,8 @@ class MappingEngine:
             await self._handle_phrases_gesture(logical, gesture)
         elif mode == "switcher":
             await self._handle_switcher_gesture(logical, gesture)
+        elif mode == "dock":
+            await self._handle_dock_gesture(logical, gesture)
 
     async def _handle_phrases_gesture(self, logical: str, gesture: str) -> None:
         if logical in WHEEL_SLOTS:
@@ -341,27 +408,80 @@ class MappingEngine:
         if logical in ("up", "left"):
             if n:
                 self._switcher_idx = (self._switcher_idx - 1) % n
-                self.overlays.update_switcher(self._switcher_idx)
+                self.overlays.update_dock(self._switcher_idx)
             return
         if logical in ("down", "right"):
             if n:
                 self._switcher_idx = (self._switcher_idx + 1) % n
-                self.overlays.update_switcher(self._switcher_idx)
+                self.overlays.update_dock(self._switcher_idx)
             return
         if logical == "ok":
             app = self._switcher_apps[self._switcher_idx] if n else None
             self._close_overlay()
-            if app:
+            if not app:
+                return
+            if app.get("cls"):
                 ok = await asyncio.to_thread(
                     x11_injector.activate_window_by_class, app["cls"])
                 log.info("切换应用 -> %s (%s)", app["label"], "成功" if ok else "失败")
+            elif app.get("launch"):
+                from ..platform import desktop_apps
+                ok = await asyncio.to_thread(desktop_apps.launch, str(app["launch"]))
+                log.info("启动快捷启动栏应用 -> %s (%s) %s",
+                         app["label"], app["launch"], "成功" if ok else "失败")
             return
         if logical in ("back", "home", "menu"):
             self._close_overlay()
             return
         self._close_overlay()
 
+    async def _handle_dock_gesture(self, logical: str, gesture: str) -> None:
+        nav = self._dock_nav
+        if not nav or gesture not in ("press", "long_press_start"):
+            return
+        icons: list = nav["icons"]
+        if logical in ("left", "up"):
+            if nav["idx"] > 0:
+                nav["idx"] -= 1
+                x, y = icons[nav["idx"]]
+                await asyncio.to_thread(x11_injector.move_pointer, int(x), int(y))
+            return
+        if logical in ("right", "down"):
+            if nav["idx"] < len(icons) - 1:
+                nav["idx"] += 1
+                x, y = icons[nav["idx"]]
+                await asyncio.to_thread(x11_injector.move_pointer, int(x), int(y))
+            return
+        if logical == "ok":
+            idx = nav["idx"]
+            ok = await asyncio.to_thread(x11_injector.click_current_pointer)
+            self._close_dock_nav(restore_pointer=True)
+            log.info("真实 Dock: 点击图标 #%d %s", idx, "成功" if ok else "失败")
+            return
+        # 返回/主页/菜单或其他按键: 关闭概览并恢复指针
+        self._close_dock_nav(restore_pointer=True)
+
+    def _close_dock_nav(self, restore_pointer: bool = True) -> None:
+        nav = self._dock_nav
+        self._dock_nav = None
+        self.overlay_mode = ""
+        if nav:
+            try:
+                if nav.get("via_overview"):
+                    x11_injector.send_keys("Escape")   # 关闭 GNOME 概览
+            except Exception as exc:  # noqa: BLE001
+                log.debug("关闭概览失败: %s", exc)
+            if restore_pointer and nav.get("pointer"):
+                try:
+                    x11_injector.move_pointer(int(nav["pointer"][0]),
+                                              int(nav["pointer"][1]))
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("恢复指针失败: %s", exc)
+
     def _close_overlay(self) -> None:
+        if self._dock_nav is not None:
+            self._close_dock_nav(restore_pointer=True)
+            return
         self.overlay_mode = ""
         self.overlays.hide()
 

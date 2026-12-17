@@ -453,6 +453,16 @@ def wheel_scroll_at(rx: float, ry: float, ticks: int = 10, down: bool = False) -
     return True
 
 
+def move_pointer(x: int, y: int) -> bool:
+    """移动鼠标指针到绝对坐标 (真实 Dock 导航用)。"""
+    return bool(_run(["xdotool", "mousemove", str(int(x)), str(int(y))], timeout=2.0))
+
+
+def click_current_pointer() -> bool:
+    """在当前指针位置左键单击。"""
+    return bool(_run(["xdotool", "click", "1"], timeout=2.0))
+
+
 def activate_window_by_wm_class(wm_class: str) -> bool:
     """按 WM_CLASS 激活窗口 (精确/包含匹配)。"""
     return activate_window_by_class(wm_class)

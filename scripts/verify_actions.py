@@ -209,8 +209,10 @@ def main() -> int:
         for f in failures[:20]:
             print("      - " + f)
 
-    # 音量键当前行为检查
-    z = store.profiles.get("zcode")
+    # 音量键当前行为检查 (用全新预设仓库, 不受用户自定义 profiles.yaml 影响)
+    _fresh = ProfileStore(Path(tempfile.mkdtemp()) / "profiles.yaml")
+    _fresh.load(presets=build_presets())
+    z = _fresh.profiles.get("zcode")
     zvol = z.keys.get("volume_up", {}) if z else {}
     zvol_d = z.keys.get("volume_down", {}) if z else {}
     check("double" not in zvol and zvol.get("single") is not None
