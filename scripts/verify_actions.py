@@ -125,7 +125,7 @@ def main() -> int:
 
     from sayall_linux.mapping.actions import Action, SYSTEM_ACTIONS
     from sayall_linux.mapping.catalog import build_catalog
-    from sayall_linux.mapping.profiles import ProfileStore
+    from sayall_linux.mapping.profiles import ProfileStore, default_ai_tools
     from sayall_linux.mapping.presets import build_presets
 
     MODS = {"ctrl", "shift", "alt", "super"}
@@ -221,6 +221,20 @@ def main() -> int:
           and zvol_d.get("long") is not None and zvol_d["long"].value == "scroll_bottom",
           "AI 方案音量键长按 = 滚到顶部/底部",
           f"long={zvol.get('long')} / {zvol_d.get('long')}")
+
+    # AI 工具切换: 动作目录 + 可自定义清单
+    ai_grp = next((g for g in catalog if g.key == "ai_tools"), None)
+    ai_labels = [it.label for it in ai_grp.items] if ai_grp else []
+    check("切换下一个 AI 工具" in ai_labels and "切换上一个 AI 工具" in ai_labels
+          and any(it.action and it.action.value == "cycle_next_app"
+                  for it in (ai_grp.items if ai_grp else [])),
+          "动作目录含「AI 工具切换」分类 (切换下一个/上一个 AI 工具)", str(ai_labels))
+    default_tools = store.enabled_ai_tools()
+    default_classes = [t["cls"] for t in default_tools]
+    check(all(c in default_classes for c in ("zcode", "qoder-cn-ide", "code", "cherrystudio"))
+          and len(default_tools) >= 6,
+          "默认 AI 工具清单含 ZCode/Qoder/VS Code/Cherry Studio 等",
+          str(default_classes))
 
     # 方案匹配精确性 (短类名 st 不能误匹配 cherrystudio 等)
     match_cases = {
@@ -323,6 +337,25 @@ def main() -> int:
 
             # ── 2) 滚动 / 翻页 / 半页 / 顶底 (走完整 Action→engine→x11 链路) ──
             engine = MappingEngine()
+            # AI 工具轮换目标: 只含自定义清单中启用的工具, 按清单顺序, 忽略非 AI 窗口
+            saved_tools = [dict(t, aliases=list(t.get("aliases") or []))
+                           for t in engine.store.ai_tools]
+            engine.store.ai_tools = default_ai_tools()
+            wins = [{"cls": "google-chrome"}, {"cls": "code"}, {"cls": "zcode"},
+                    {"cls": "qoder-cn-ide"}, {"cls": "cherrystudio"},
+                    {"cls": "sayall-linux"}, {"cls": "nonexistent"}]
+            labels = [t["label"] for t in engine.cycle_targets(wins)]
+            check(labels == ["ZCode", "Qoder", "VS Code", "Cherry Studio"],
+                  "AI 工具轮换: 默认顺序命中运行中的工具 (忽略其他窗口)",
+                  str(labels))
+            for t in engine.store.ai_tools:
+                if t["cls"] == "qoder-cn-ide":
+                    t["enabled"] = False
+            engine.store.ai_tools.sort(key=lambda t: 0 if t["cls"] == "code" else 1)
+            labels2 = [t["label"] for t in engine.cycle_targets(wins)]
+            check(labels2 == ["VS Code", "ZCode", "Cherry Studio"],
+                  "AI 工具轮换: 停用/重排自定义立即生效", str(labels2))
+            engine.store.ai_tools = saved_tools
             # 确保测试窗口仍是前台
             x11_injector.activate_window_by_class("sayallverify")
             time.sleep(0.25)

@@ -48,8 +48,8 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "phrases_wheel": ("打开常用语轮盘", "__phrases_wheel__"),
     "app_switcher": ("快速切换应用", "__app_switcher__"),
     "focus_input": ("聚焦输入框", "__focus_input__"),
-    "cycle_next_app": ("切换到下一个编码应用", "__cycle_next_app__"),
-    "cycle_prev_app": ("切换到上一个编码应用", "__cycle_prev_app__"),
+    "cycle_next_app": ("切换下一个 AI 工具", "__cycle_next_app__"),
+    "cycle_prev_app": ("切换上一个 AI 工具", "__cycle_prev_app__"),
 }
 
 

@@ -17,7 +17,7 @@ from ..ui.overlay import Overlays
 from .actions import ActionExecutor, MouseController
 from .focus_scroll import APP_PROFILES_PATH, FocusScrollStore, builtin_scroll_point
 from .presets import build_presets
-from .profiles import PROFILES_PATH, ProfileStore
+from .profiles import PROFILES_PATH, ProfileStore, tool_classes
 
 log = logging.getLogger(__name__)
 
@@ -85,13 +85,6 @@ _SWITCHER_EXCLUDED = {
 
 # 常用语五向槽位对应的逻辑键
 WHEEL_SLOTS = ("up", "down", "left", "right", "ok")
-
-# 编码应用优先顺序 (切换器排序 & 一键轮换顺序): 只轮换这些工具
-APP_PRIORITY = [
-    "zcode", "qoder", "code", "cherrystudio", "codex", "cursor", "claude",
-    "opencode", "deepseek", "google-chrome", "chromium", "firefox",
-    "gnome-terminal", "alacritty", "kitty", "wezterm",
-]
 
 # 可按住连发的滚动/翻页动作 (对标 SayAll: 滚动、整页、半页可连发; 跳到顶/底不可连发)
 REPEATABLE_SCROLL_SYSTEM = {
@@ -197,20 +190,29 @@ class MappingEngine:
         self.overlays.show_phrases(slots)
         log.info("常用语轮盘打开 (槽位: %s)", ", ".join(sorted(slots)) or "空")
 
-    # ── 浮层: 应用切换器 / 编码应用一键轮换 ───────────────────────────────
+    # ── 浮层: 应用切换器 / AI 工具一键轮换 ───────────────────────────────
+    def _enabled_ai_tools(self) -> list[dict]:
+        return [t for t in self.store.ai_tools if t.get("enabled", True)]
+
     @staticmethod
-    def _priority_rank(cls: str) -> int | None:
-        """编码应用优先级 (先精确匹配, 再包含匹配, 避免 code 误中 codex/zcode)。"""
-        for i, pref in enumerate(APP_PRIORITY):
-            if cls == pref:
-                return i
-        for i, pref in enumerate(APP_PRIORITY):
-            if pref in cls:
+    def _tool_matches_window(tool: dict, app: dict) -> bool:
+        """判断运行窗口是否属于某条 AI 工具配置 (精确 WM_CLASS 或同名友好名)。"""
+        wcls = str(app.get("cls", "")).strip().lower()
+        if not wcls:
+            return False
+        tname = str(tool.get("name", "")).strip().lower()
+        if tname and str(app.get("label", "")).strip().lower() == tname:
+            return True
+        return wcls in tool_classes(tool)
+
+    def _priority_rank(self, app: dict) -> int | None:
+        """AI 工具优先级: 按用户在「AI 工具切换」配置的启用顺序。"""
+        for i, tool in enumerate(self._enabled_ai_tools()):
+            if self._tool_matches_window(tool, app):
                 return i
         return None
 
-    @classmethod
-    def _filter_app_windows(cls, windows: list[dict]) -> list[dict]:
+    def _filter_app_windows(self, windows: list[dict]) -> list[dict]:
         apps: list[dict] = []
         by_label: dict[str, int] = {}
         for win in windows:
@@ -229,11 +231,31 @@ class MappingEngine:
                     apps[idx]["icon"] = icon
                 continue
             by_label[label] = len(apps)
-            apps.append({"cls": c, "label": label, "icon": icon,
-                         "rank": cls._priority_rank(c)})
-        # 编码应用按优先级排在前, 其余保持原顺序
-        apps.sort(key=lambda a: (a["rank"] is None, a["rank"] if a["rank"] is not None else 999))
+            app = {"cls": c, "label": label, "icon": icon, "rank": None}
+            app["rank"] = self._priority_rank(app)
+            apps.append(app)
+        # 已启用的 AI 工具按自定义顺序排在前, 其余保持窗口原顺序
+        apps.sort(key=lambda a: (a["rank"] is None,
+                                 a["rank"] if a["rank"] is not None else 999))
         return apps
+
+    def cycle_targets(self, windows: list[dict]) -> list[dict]:
+        """按自定义 AI 工具清单顺序, 找出当前运行中的目标工具窗口。"""
+        apps = self._filter_app_windows(windows)
+        targets: list[dict] = []
+        seen: set[str] = set()
+        for tool in self._enabled_ai_tools():
+            match = None
+            for app in apps:
+                if self._tool_matches_window(tool, app):
+                    match = app
+                    break
+            if match is None or match["cls"] in seen:
+                continue
+            seen.add(match["cls"])
+            targets.append({"cls": match["cls"],
+                            "label": str(tool.get("name") or match["label"])})
+        return targets
 
     async def open_app_switcher(self) -> None:
         windows = await asyncio.to_thread(x11_injector.list_running_windows, True)
@@ -245,28 +267,31 @@ class MappingEngine:
         log.info("应用切换器打开 (%d 个窗口)", len(self._switcher_apps))
 
     async def cycle_app(self, step: int) -> None:
-        """系统动作: 在当前运行的编码工具之间循环切换 (step=+1 下一个 / -1 上一个)。"""
+        """系统动作「切换下一个/上一个 AI 工具」: 仅在自定义并启用的 AI 工具间轮换。"""
         windows = await asyncio.to_thread(x11_injector.list_running_windows, False)
-        apps = self._filter_app_windows(windows)
-        cycle = [a for a in apps if a["rank"] is not None]
-        if len(cycle) < 2:
-            cycle = apps
-        if not cycle:
+        targets = self.cycle_targets(windows)
+        if not targets:
+            log.info("切换 AI 工具: 没有运行中的已启用 AI 工具 (请在设置→AI 工具切换中配置)")
             return
         cur = (self.active_window or x11_injector.active_window_class() or "").strip().lower()
         idx = -1
-        for i, a in enumerate(cycle):
-            c = a["cls"]
-            if cur and (cur == c or c in cur or cur in c):
+        for i, t in enumerate(targets):
+            if cur and t["cls"] == cur:
                 idx = i
                 break
         if idx < 0:
-            target = cycle[0] if step > 0 else cycle[-1]
+            for i, t in enumerate(targets):
+                if cur and (t["cls"] in cur or cur in t["cls"]):
+                    idx = i
+                    break
+        if idx < 0:
+            target = targets[0] if step > 0 else targets[-1]
         else:
-            target = cycle[(idx + step) % len(cycle)]
+            target = targets[(idx + step) % len(targets)]
         ok = await asyncio.to_thread(x11_injector.activate_window_by_class, target["cls"])
-        log.info("切换编码应用 -> %s (%s) %s", target["label"], target["cls"],
-                 "成功" if ok else "失败")
+        log.info("切换 AI 工具 (%s) -> %s (%s) %s",
+                 "下一个" if step > 0 else "上一个",
+                 target["label"], target["cls"], "成功" if ok else "失败")
 
     async def _handle_overlay_gesture(self, logical: str, gesture: str) -> None:
         mode = self.overlay_mode

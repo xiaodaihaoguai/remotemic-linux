@@ -124,13 +124,23 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
     ])
     groups.append(basic)
 
+    # ── AI 工具切换 (在自定义清单中轮换运行中的 AI 编程工具) ─────────────
+    enabled_names: list[str] = []
+    if store is not None:
+        enabled_names = [str(t.get("name") or t.get("cls") or "")
+                         for t in store.enabled_ai_tools()]
+    ai_hint = ("当前: " + " / ".join(enabled_names) + " · 可在「AI 工具切换」页自定义"
+               if enabled_names else "请在设置「AI 工具切换」页添加/启用工具")
+    groups.append(CatalogGroup("ai_tools", "AI 工具切换", [
+        _sys("切换下一个 AI 工具", "cycle_next_app", ai_hint),
+        _sys("切换上一个 AI 工具", "cycle_prev_app", ai_hint),
+    ]))
+
     # ── 系统与媒体 (对齐 Windows SayAll 系统与媒体组 + 编码切换) ────────
     groups.append(CatalogGroup("system", "系统与媒体", [
         CatalogItem("切换应用", "Alt+Tab 列表 (方向键选, OK 确认)",
                     Action.system("app_switcher", "切换应用")),
         _sys("系统 Alt+Tab", "alt_tab", "Alt+Tab"),
-        _sys("下一个编码应用", "cycle_next_app", "在 ZCode/Qoder/VS Code 等之间轮换"),
-        _sys("上一个编码应用", "cycle_prev_app", "反向轮换"),
         _sys("显示桌面", "show_desktop", "Super+D"),
         _sc("关闭当前窗口", "alt+F4", "Alt+F4"),
         _sc("关闭窗口", "ctrl+w", "Ctrl+W"),

@@ -43,6 +43,66 @@ BUILTIN_PHRASES: list[dict[str, Any]] = [
 ]
 
 
+def default_ai_tools() -> list[dict[str, Any]]:
+    """默认参与「切换下一个 AI 工具」的工具清单 (顺序即轮换顺序)。"""
+    return [
+        {"name": "ZCode", "cls": "zcode", "aliases": [], "enabled": True},
+        {"name": "Qoder", "cls": "qoder-cn-ide", "aliases": ["qoder"], "enabled": True},
+        {"name": "VS Code", "cls": "code", "aliases": ["code-insiders", "vscodium"], "enabled": True},
+        {"name": "Cherry Studio", "cls": "cherrystudio", "aliases": [], "enabled": True},
+        {"name": "Codex", "cls": "codex", "aliases": [], "enabled": True},
+        {"name": "Cursor", "cls": "cursor", "aliases": [], "enabled": True},
+        {"name": "Claude", "cls": "claude", "aliases": [], "enabled": True},
+        {"name": "OpenCode", "cls": "opencode", "aliases": [], "enabled": True},
+        {"name": "DeepSeek", "cls": "deepseek", "aliases": [], "enabled": True},
+    ]
+
+
+def normalize_ai_tool(data: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """规范化一条 AI 工具配置: {name, cls, aliases, enabled}。"""
+    if not isinstance(data, dict):
+        return None
+    name = str(data.get("name") or "").strip()
+    raw_cls = str(data.get("cls") or "").strip().lower()
+    classes = [c.strip() for c in raw_cls.split(",") if c.strip()]
+    if not classes and not name:
+        return None
+    aliases: list[str] = []
+    raw_alias = data.get("aliases") or []
+    if isinstance(raw_alias, str):
+        raw_alias = raw_alias.split(",")
+    try:
+        for a in raw_alias:
+            a = str(a).strip().lower()
+            if a and a not in aliases:
+                aliases.append(a)
+    except TypeError:
+        pass
+    cls = classes[0] if classes else name.lower()
+    for extra in classes[1:]:
+        if extra != cls and extra not in aliases:
+            aliases.append(extra)
+    if not name:
+        name = cls
+    return {"name": name, "cls": cls, "aliases": aliases,
+            "enabled": bool(data.get("enabled", True))}
+
+
+def tool_classes(tool: dict[str, Any]) -> list[str]:
+    """一条 AI 工具配置可匹配的所有 WM_CLASS (小写)。"""
+    out: list[str] = []
+    raw = str(tool.get("cls") or "").lower()
+    for part in raw.split(","):
+        part = part.strip()
+        if part and part not in out:
+            out.append(part)
+    for a in (tool.get("aliases") or []):
+        a = str(a).strip().lower()
+        if a and a not in out:
+            out.append(a)
+    return out
+
+
 @dataclass
 class Profile:
     name: str
@@ -87,6 +147,7 @@ class ProfileStore:
         self.global_keys: dict[str, dict[str, Action]] = {}
         self.macros: list[dict[str, Any]] = []
         self.phrases: list[dict[str, Any]] = [dict(p) for p in BUILTIN_PHRASES]
+        self.ai_tools: list[dict[str, Any]] = default_ai_tools()
         self.mouse: dict[str, Any] = {"speed": 16, "left_key": "ok", "right_key": "back"}
         self.custom_mapping_enabled: bool = True
         self.active: Optional[Profile] = None
@@ -122,6 +183,7 @@ class ProfileStore:
             },
         ]
         self.phrases = [dict(p) for p in BUILTIN_PHRASES]
+        self.ai_tools = default_ai_tools()
         self.mouse = {"speed": 16, "left_key": "ok", "right_key": "back"}
         self.custom_mapping_enabled = True
         raw_version = 0
@@ -152,6 +214,15 @@ class ProfileStore:
                 self.mouse.update(raw["mouse"])
             if "custom_mapping_enabled" in raw:
                 self.custom_mapping_enabled = bool(raw["custom_mapping_enabled"])
+            if isinstance(raw.get("ai_tools"), list):
+                parsed: list[dict[str, Any]] = []
+                for item in raw["ai_tools"]:
+                    if isinstance(item, str):
+                        item = {"cls": item, "name": item}
+                    norm = normalize_ai_tool(item if isinstance(item, dict) else {})
+                    if norm is not None:
+                        parsed.append(norm)
+                self.ai_tools = parsed
             self._active_name = str(raw.get("active", ""))
 
         if "default" not in self.profiles:
@@ -182,6 +253,23 @@ class ProfileStore:
         home.setdefault("double", Action.system("esc"))
         home.setdefault("long", Action.system("alt_tab"))
 
+        # 旧版动作名迁移: 「编码应用」->「AI 工具」
+        cycle_names = {
+            "cycle_next_app": "切换下一个 AI 工具",
+            "cycle_prev_app": "切换上一个 AI 工具",
+        }
+        legacy_names = {"", "切换到下一个编码应用", "切换到上一个编码应用",
+                        "下一个编码应用", "上一个编码应用"}
+        def _retitle(keys_map: dict[str, dict[str, Action]]) -> None:
+            for gs in keys_map.values():
+                for a in gs.values():
+                    if (a.kind == "system" and a.value in cycle_names
+                            and a.meta.get("name", "") in legacy_names):
+                        a.meta["name"] = cycle_names[a.value]
+        _retitle(self.global_keys)
+        for prof in self.profiles.values():
+            _retitle(prof.keys)
+
         self.active = self.profiles.get(self._active_name) or self.profiles["default"]
         self._active_name = self.active.name
         # 迁移结果立即落盘, 防止旧进程/旧版本再次写回旧预设
@@ -205,6 +293,7 @@ class ProfileStore:
             "profiles": {n: p.to_dict() for n, p in self.profiles.items()},
             "macros": self.macros,
             "phrases": self.phrases,
+            "ai_tools": self.ai_tools,
         }
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
@@ -285,6 +374,12 @@ class ProfileStore:
         p.name = new_name
         self.profiles[new_name] = p
         return p
+
+    def enabled_ai_tools(self) -> list[dict[str, Any]]:
+        return [t for t in self.ai_tools if t.get("enabled", True)]
+
+    def reset_ai_tools(self) -> None:
+        self.ai_tools = default_ai_tools()
 
     def delete_profile(self, name: str) -> bool:
         if name == "default" or name not in self.profiles:

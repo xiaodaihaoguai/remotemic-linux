@@ -25,7 +25,12 @@ from ..mapping.actions import SYSTEM_ACTIONS, Action
 from ..mapping.catalog import CatalogItem, build_catalog
 from ..mapping.focus_scroll import FOCUS_MODE_LABELS, SCROLL_MODE_LABELS, FocusScrollStore
 from ..mapping.presets import build_presets
-from ..mapping.profiles import ProfileStore
+from ..mapping.profiles import (
+    ProfileStore,
+    default_ai_tools,
+    normalize_ai_tool,
+    tool_classes,
+)
 from ..platform import x11_injector
 from ..runtime_state import (
     read_status,
@@ -357,6 +362,7 @@ class SettingsApp:
             ("scroll", "聚焦与翻页", self._build_scroll_page),
             ("macros", "组合动作", self._build_macros_page),
             ("profiles", "键位方案", self._build_profiles_page),
+            ("ai_tools", "AI 工具切换", self._build_ai_tools_page),
             ("phrases", "常用语", self._build_phrases_page),
             ("mouse", "鼠标模式", self._build_mouse_page),
             ("conn", "连接与语音", self._build_conn_page),
@@ -417,6 +423,7 @@ class SettingsApp:
             ("scroll", "⇅  聚焦与翻页"),
             ("macros", "☰  组合动作"),
             ("profiles", "▤  键位方案"),
+            ("ai_tools", "⇄  AI 工具切换"),
             ("phrases", "❝  常用语"),
             ("mouse", "◈  鼠标模式"),
             ("conn", "🔗  连接与语音"),
@@ -475,6 +482,9 @@ class SettingsApp:
             self._refresh_settings()
         elif key == "profiles":
             self._rebuild_profiles_page()
+        elif key == "ai_tools":
+            self._rebuild_ai_tools_page()
+            self._refresh_ai_tool_windows()
         elif key == "macros":
             self._rebuild_macros_page()
         elif key == "phrases":
@@ -1674,6 +1684,277 @@ class SettingsApp:
             self.current_profile = "default"
         self.store.save()
         self._rebuild_profiles_page()
+
+    # ── 页 4b: AI 工具切换 ───────────────────────────────────────────────
+    def _build_ai_tools_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.pack_start(_heading(
+            "AI 工具切换",
+            "「切换下一个 AI 工具」只在下面启用的工具之间按顺序轮换（只切换当前正在运行的工具）"),
+            False, False, 0)
+
+        tip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        tip.get_style_context().add_class("card")
+        title = Gtk.Label()
+        title.set_markup("<b>触发方式</b>")
+        title.get_style_context().add_class("card-title")
+        title.set_xalign(0.0)
+        tip.pack_start(title, False, False, 0)
+        bind_row = Gtk.Box(spacing=10)
+        bind_lbl = Gtk.Label()
+        bind_lbl.set_markup(
+            "<span foreground='#a9afb8'>默认：TV 键单击 = 切换下一个 AI 工具 · 电源键双击 = 切换上一个 AI 工具。\n"
+            "也可以到「按键映射」页，为任意按键的单击/双击/长按选择「切换下一个 AI 工具」或「切换上一个 AI 工具」。</span>")
+        bind_lbl.set_xalign(0.0)
+        bind_lbl.set_line_wrap(True)
+        bind_lbl.set_hexpand(True)
+        bind_row.pack_start(bind_lbl, True, True, 0)
+        btn_keys = Gtk.Button(label="去按键映射设置")
+        btn_keys.set_valign(Gtk.Align.CENTER)
+        btn_keys.connect("clicked", lambda _b: self._switch_page("keys"))
+        bind_row.pack_end(btn_keys, False, False, 0)
+        tip.pack_start(bind_row, False, False, 0)
+        page.pack_start(tip, False, False, 0)
+
+        head_row = Gtk.Box(spacing=8)
+        list_title = Gtk.Label()
+        list_title.set_markup("<b>工具清单</b> <span foreground='#8b919a'>（列表顺序即轮换顺序；勾选启用）</span>")
+        list_title.set_xalign(0.0)
+        head_row.pack_start(list_title, False, False, 0)
+        head_row.pack_start(Gtk.Box(), True, True, 0)
+        btn_reset = Gtk.Button(label="恢复默认")
+        btn_reset.connect("clicked", self._on_ai_tools_reset)
+        head_row.pack_end(btn_reset, False, False, 0)
+        page.pack_start(head_row, False, False, 0)
+
+        self.ai_tools_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        page.pack_start(_scrolled(self.ai_tools_box), True, True, 0)
+
+        add_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        add_card.get_style_context().add_class("card")
+        t = Gtk.Label(label="添加 AI 工具")
+        t.get_style_context().add_class("card-title")
+        t.set_xalign(0.0)
+        add_card.pack_start(t, False, False, 0)
+
+        row1 = Gtk.Box(spacing=8)
+        l1 = Gtk.Label(label="从运行中的窗口添加")
+        l1.get_style_context().add_class("hint")
+        row1.pack_start(l1, False, False, 0)
+        self.ai_win_combo = Gtk.ComboBoxText()
+        self.ai_win_combo.set_hexpand(True)
+        row1.pack_start(self.ai_win_combo, True, True, 0)
+        btn_refresh = Gtk.Button(label="刷新")
+        btn_refresh.connect("clicked", lambda _b: self._refresh_ai_tool_windows())
+        row1.pack_start(btn_refresh, False, False, 0)
+        btn_add_win = Gtk.Button(label="添加所选窗口")
+        btn_add_win.get_style_context().add_class("accent")
+        btn_add_win.connect("clicked", self._on_ai_add_from_window)
+        row1.pack_start(btn_add_win, False, False, 0)
+        add_card.pack_start(row1, False, False, 0)
+
+        row2 = Gtk.Box(spacing=8)
+        self.ai_name_entry = Gtk.Entry()
+        self.ai_name_entry.set_placeholder_text("显示名称（如 Cursor）")
+        self.ai_name_entry.set_width_chars(16)
+        row2.pack_start(self.ai_name_entry, False, False, 0)
+        self.ai_cls_entry = Gtk.Entry()
+        self.ai_cls_entry.set_placeholder_text("WM_CLASS（如 cursor，可逗号分隔多个别名）")
+        self.ai_cls_entry.set_hexpand(True)
+        self.ai_cls_entry.connect("activate", lambda _e: self._on_ai_add_custom(None))
+        row2.pack_start(self.ai_cls_entry, True, True, 0)
+        btn_add_custom = Gtk.Button(label="添加自定义工具")
+        btn_add_custom.connect("clicked", self._on_ai_add_custom)
+        row2.pack_start(btn_add_custom, False, False, 0)
+        add_card.pack_start(row2, False, False, 0)
+
+        self.ai_tools_msg = Gtk.Label(label="")
+        self.ai_tools_msg.set_xalign(0.0)
+        self.ai_tools_msg.set_line_wrap(True)
+        self.ai_tools_msg.get_style_context().add_class("hint")
+        add_card.pack_start(self.ai_tools_msg, False, False, 0)
+        page.pack_start(add_card, False, False, 0)
+        return page
+
+    def _ai_tools_set_msg(self, text: str, ok: bool = True) -> None:
+        if not hasattr(self, "ai_tools_msg"):
+            return
+        color = "#35c759" if ok else "#ff8080"
+        self.ai_tools_msg.set_markup(
+            f"<span foreground='{color}'>{GLib.markup_escape_text(text)}</span>")
+
+    def _rebuild_ai_tools_page(self) -> None:
+        if not hasattr(self, "ai_tools_box"):
+            return
+        _clear_box(self.ai_tools_box)
+        tools = self.store.ai_tools
+        if not tools:
+            empty = Gtk.Label(label="清单为空：请从下方添加 AI 工具，或点击「恢复默认」。")
+            empty.get_style_context().add_class("hint")
+            empty.set_xalign(0.0)
+            self.ai_tools_box.pack_start(empty, False, False, 6)
+            self.ai_tools_box.show_all()
+            return
+        for i, tool in enumerate(tools):
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            card.get_style_context().add_class("card")
+            chk = Gtk.CheckButton()
+            chk.set_active(bool(tool.get("enabled", True)))
+            chk.set_tooltip_text("启用 / 停用（只有启用的工具参与轮换）")
+            chk.connect("toggled", self._on_ai_tool_toggled, i)
+            card.pack_start(chk, False, False, 0)
+
+            num = Gtk.Label(label=str(i + 1))
+            num.get_style_context().add_class("rank-num")
+            num.set_size_request(20, -1)
+            card.pack_start(num, False, False, 0)
+
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            info.set_hexpand(True)
+            name_lbl = Gtk.Label()
+            name_lbl.set_markup(f"<b>{GLib.markup_escape_text(str(tool.get('name') or tool.get('cls') or ''))}</b>")
+            name_lbl.set_xalign(0.0)
+            classes = tool_classes(tool)
+            cls_lbl = Gtk.Label(label="WM_CLASS: " + (", ".join(classes) if classes else "未设置"))
+            cls_lbl.get_style_context().add_class("hint")
+            cls_lbl.set_xalign(0.0)
+            info.pack_start(name_lbl, False, False, 0)
+            info.pack_start(cls_lbl, False, False, 0)
+            card.pack_start(info, True, True, 0)
+
+            controls = Gtk.Box(spacing=4)
+            btn_up = Gtk.Button(label="↑")
+            btn_up.set_sensitive(i > 0)
+            btn_up.set_tooltip_text("上移（更早切换）")
+            btn_up.connect("clicked", self._on_ai_tool_move, i, -1)
+            controls.pack_start(btn_up, False, False, 0)
+            btn_down = Gtk.Button(label="↓")
+            btn_down.set_sensitive(i < len(tools) - 1)
+            btn_down.set_tooltip_text("下移（更晚切换）")
+            btn_down.connect("clicked", self._on_ai_tool_move, i, 1)
+            controls.pack_start(btn_down, False, False, 0)
+            btn_del = Gtk.Button(label="删除")
+            btn_del.get_style_context().add_class("danger")
+            btn_del.connect("clicked", self._on_ai_tool_delete, i)
+            controls.pack_start(btn_del, False, False, 0)
+            card.pack_end(controls, False, False, 0)
+
+            self.ai_tools_box.pack_start(card, False, False, 0)
+        self.ai_tools_box.show_all()
+
+    def _on_ai_tool_toggled(self, chk: Gtk.CheckButton, idx: int) -> None:
+        if 0 <= idx < len(self.store.ai_tools):
+            self.store.ai_tools[idx]["enabled"] = bool(chk.get_active())
+            self.store.save()
+            self._ai_tools_set_msg("已更新，立即生效")
+
+    def _on_ai_tool_move(self, _btn, idx: int, delta: int) -> None:
+        tools = self.store.ai_tools
+        new_idx = idx + delta
+        if not (0 <= idx < len(tools) and 0 <= new_idx < len(tools)):
+            return
+        tools[idx], tools[new_idx] = tools[new_idx], tools[idx]
+        self.store.save()
+        self._rebuild_ai_tools_page()
+        self._ai_tools_set_msg("顺序已更新，立即生效")
+
+    def _on_ai_tool_delete(self, _btn, idx: int) -> None:
+        tools = self.store.ai_tools
+        if 0 <= idx < len(tools):
+            removed = tools.pop(idx)
+            self.store.save()
+            self._rebuild_ai_tools_page()
+            self._ai_tools_set_msg(
+                f"已删除「{removed.get('name') or removed.get('cls')}」；可用下方添加或恢复默认")
+
+    def _on_ai_tools_reset(self, _btn) -> None:
+        self.store.ai_tools = default_ai_tools()
+        self.store.save()
+        self._rebuild_ai_tools_page()
+        self._refresh_ai_tool_windows()
+        self._ai_tools_set_msg("已恢复默认 AI 工具清单")
+
+    def _refresh_ai_tool_windows(self) -> None:
+        if not hasattr(self, "ai_win_combo"):
+            return
+        prev = self.ai_win_combo.get_active_id()
+        self.ai_win_combo.remove_all()
+        try:
+            from ..mapping.engine import APP_LABELS, _SWITCHER_EXCLUDED
+        except Exception:  # noqa: BLE001
+            APP_LABELS, _SWITCHER_EXCLUDED = {}, set()
+        seen: set[str] = set()
+        try:
+            windows = x11_injector.list_running_windows(include_icons=False)
+        except Exception:  # noqa: BLE001
+            windows = []
+        for win in windows:
+            cls = str(win.get("cls", "")).strip()
+            if not cls or cls in seen or cls in _SWITCHER_EXCLUDED or cls == "sayall-linux":
+                continue
+            if cls.startswith(("sogoupinyin", "ibus", "gsd-", "xdg-desktop-portal", "webkit")):
+                continue
+            seen.add(cls)
+            label = APP_LABELS.get(cls, cls)
+            self.ai_win_combo.append(cls, f"{label} · {cls}")
+        if not seen:
+            self.ai_win_combo.append("", "（没有检测到运行中的窗口）")
+        elif prev and prev in seen:
+            self.ai_win_combo.set_active_id(prev)
+        else:
+            self.ai_win_combo.set_active(0)
+
+    def _on_ai_add_from_window(self, _btn) -> None:
+        cls = (self.ai_win_combo.get_active_id() or "").strip().lower()
+        if not cls:
+            self._ai_tools_set_msg("请先选择一个运行中的窗口", ok=False)
+            return
+        text = self.ai_win_combo.get_active_text() or cls
+        name = text.split(" · ")[0].strip() or cls
+        existing = None
+        for tool in self.store.ai_tools:
+            if cls in tool_classes(tool):
+                existing = tool
+                break
+        if existing is not None:
+            existing["enabled"] = True
+            self.store.save()
+            self._rebuild_ai_tools_page()
+            self._ai_tools_set_msg(f"「{existing.get('name') or cls}」已在清单中，已启用")
+            return
+        tool = normalize_ai_tool({"name": name, "cls": cls, "enabled": True})
+        if tool is not None:
+            self.store.ai_tools.append(tool)
+            self.store.save()
+            self._rebuild_ai_tools_page()
+            self._ai_tools_set_msg(f"已添加「{tool['name']}」({cls})，立即生效")
+
+    def _on_ai_add_custom(self, _btn) -> None:
+        name = self.ai_name_entry.get_text().strip()
+        cls_text = self.ai_cls_entry.get_text().strip()
+        if not cls_text:
+            self._ai_tools_set_msg("请填写 WM_CLASS（例如 cursor 或 qoder-cn-ide）", ok=False)
+            return
+        tool = normalize_ai_tool({"name": name or cls_text, "cls": cls_text, "enabled": True})
+        if tool is None:
+            self._ai_tools_set_msg("WM_CLASS 无效", ok=False)
+            return
+        for existing in self.store.ai_tools:
+            if existing.get("cls", "").lower() == tool["cls"]:
+                existing["enabled"] = True
+                self.store.save()
+                self._rebuild_ai_tools_page()
+                self._ai_tools_set_msg(f"「{existing.get('name')}」已存在，已启用")
+                return
+        self.store.ai_tools.append(tool)
+        self.store.save()
+        self.ai_name_entry.set_text("")
+        self.ai_cls_entry.set_text("")
+        self._rebuild_ai_tools_page()
+        self._ai_tools_set_msg(f"已添加自定义工具「{tool['name']}」({tool['cls']})，立即生效")
 
     # ── 页 5: 常用语 ─────────────────────────────────────────────────────
     def _build_phrases_page(self) -> Gtk.Widget:
