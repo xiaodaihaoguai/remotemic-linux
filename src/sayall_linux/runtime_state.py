@@ -127,8 +127,11 @@ def restart_daemon() -> str:
 DESKTOP_ENTRY_NAME = "sayall-linux.desktop"
 
 
+DESKTOP_ICON_PATH = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux-rc003.png"
+
+
 def _desktop_entry_text() -> str:
-    icon = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux.png"
+    icon = DESKTOP_ICON_PATH
     exec_path = str(VENV_BIN) if VENV_BIN.exists() else "python3 -m sayall_linux.cli"
     return f"""[Desktop Entry]
 Type=Application
@@ -147,14 +150,16 @@ StartupWMClass=sayall-linux
 
 def install_desktop_shortcuts() -> list[Path]:
     """创建应用菜单项 + 桌面快捷方式图标, 并标记可信。返回写入的文件列表。"""
-    # 确保图标已渲染
-    icon = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux.png"
-    if not icon.exists():
-        try:
-            from .ui.artwork import render_app_icon_png
-            render_app_icon_png(icon)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("渲染图标失败: %s", exc)
+    # 总是重新渲染多尺寸图标 (保证图标更新后桌面/启动器立即同步)
+    try:
+        from .ui.artwork import render_app_icon_sizes
+        render_app_icon_sizes()
+        src = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux.png"
+        if src.exists():
+            DESKTOP_ICON_PATH.parent.mkdir(parents=True, exist_ok=True)
+            DESKTOP_ICON_PATH.write_bytes(src.read_bytes())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("渲染图标失败: %s", exc)
 
     content = _desktop_entry_text()
     written: list[Path] = []

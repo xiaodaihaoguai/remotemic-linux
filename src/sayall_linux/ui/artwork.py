@@ -116,6 +116,23 @@ def render_app_icon_png(path: Path = ICON_PNG_PATH, size: int = 256) -> Path:
     return path
 
 
+ICON_SIZES = (48, 64, 128, 256)
+
+
+def render_app_icon_sizes(icons_root: Path | None = None) -> list[Path]:
+    """按标准 hicolor 目录生成多尺寸应用图标 (桌面/程序坞/应用菜单清晰显示)。"""
+    root = icons_root or (Path.home() / ".local" / "share" / "icons" / "hicolor")
+    out: list[Path] = []
+    for sz in ICON_SIZES:
+        path = root / f"{sz}x{sz}" / "apps" / "sayall-linux.png"
+        try:
+            render_app_icon_png(path, size=sz)
+            out.append(path)
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
 def load_remote_surface() -> cairo.ImageSurface | None:
     """加载 RC003 实物图 Cairo Surface (缓存)。"""
     global _remote_surface_cache

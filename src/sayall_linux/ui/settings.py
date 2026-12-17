@@ -334,6 +334,11 @@ class SettingsApp:
         self.win.set_default_size(1380, 900)
         self.win.set_size_request(1180, 760)
         self.win.connect("destroy", Gtk.main_quit)
+        try:
+            if artwork.ICON_PNG_PATH.exists():
+                self.win.set_icon_from_file(str(artwork.ICON_PNG_PATH))
+        except Exception:  # noqa: BLE001
+            pass
         self._apply_css(self.win)
 
         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
