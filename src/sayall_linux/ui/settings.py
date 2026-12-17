@@ -22,6 +22,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 from ..config import CONFIG_PATH, load_config, save_config
 from ..constants import KEY_MAP
 from ..mapping.actions import SYSTEM_ACTIONS, Action
+from ..mapping.catalog import CatalogItem, build_catalog
 from ..mapping.focus_scroll import FOCUS_MODE_LABELS, SCROLL_MODE_LABELS, FocusScrollStore
 from ..mapping.presets import build_presets
 from ..mapping.profiles import ProfileStore
@@ -146,6 +147,10 @@ separator { background-color: #32343b; }
 .fs-binding-row { background-color: transparent; background-image: none; border: none;
                   box-shadow: none; padding: 2px 4px; color: #8b919a; font-size: 9pt; }
 .fs-binding-row:hover { color: #6ea8ff; background-color: transparent; }
+.action-row { background-color: #2c2e34; background-image: none; border: 1px solid #383b44;
+              border-radius: 8px; padding: 6px 10px; box-shadow: none; }
+.action-row:hover { background-color: #363942; border-color: #4f8df7; }
+.action-row-name { font-size: 10pt; color: #ecedef; }
 """
 
 
@@ -2821,139 +2826,162 @@ class SettingsApp:
 
 # ── 动作编辑对话框 ────────────────────────────────────────────────────────
 class ActionDialog(Gtk.Dialog):
-    """动作编辑: 禁用 / 快捷键(可录制) / 系统动作 / 切换应用 / 鼠标模式 / 常用语 / 组合动作。"""
+    """动作选择器: 按功能命名的动作清单 (对标 SayAll 原版动作选择)。
+
+    支持分类筛选、关键词搜索、单击即应用; 保留「自定义快捷键(可录制) /
+    自定义应用 / 自定义常用语」入口。
+    """
 
     def __init__(self, parent, current: Action | None, store: ProfileStore | None = None) -> None:
-        super().__init__(title="编辑动作", transient_for=parent, modal=True)
+        super().__init__(title="选择动作", transient_for=parent, modal=True)
         self.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
                          Gtk.STOCK_OK, Gtk.ResponseType.OK)
-        self.set_default_size(480, 320)
-        self.result: Action = Action.disabled()
+        self.set_default_size(620, 600)
+        self.set_size_request(520, 460)
+        self.result: Action = current if current is not None else Action.disabled()
         self.store = store
+        self._current = current
+        self._pending: Action | None = None
+        self._special_kind = ""
+        self._groups = build_catalog(store)
+
         box = self.get_content_area()
         box.set_spacing(8)
-        box.set_margin_top(12)
+        box.set_margin_top(10)
         box.set_margin_start(12)
         box.set_margin_end(12)
         box.set_margin_bottom(8)
 
-        self.kind_combo = Gtk.ComboBoxText()
-        for kind, label in [
-            ("disabled", "禁用（无动作）"),
-            ("shortcut", "快捷键组合"),
-            ("system", "系统动作"),
-            ("app", "切换 / 打开应用窗口"),
-            ("mouse", "切换鼠标模式"),
-            ("phrase", "输入常用语"),
-            ("macro", "执行组合动作"),
-        ]:
-            self.kind_combo.append(kind, label)
-        box.pack_start(self.kind_combo, False, False, 0)
+        cur_text = current.display() if (current and current.kind != "disabled") else "无动作"
+        cur_lbl = Gtk.Label()
+        cur_lbl.set_markup(
+            f"<span foreground='#7b818a'>当前动作：{GLib.markup_escape_text(cur_text)}"
+            f"  ·  点选下面的功能名即可直接应用</span>")
+        cur_lbl.set_xalign(0.0)
+        box.pack_start(cur_lbl, False, False, 0)
 
-        # 快捷键
-        self.shortcut_row = Gtk.Box(spacing=6)
-        self.shortcut_entry = Gtk.Entry()
-        self.shortcut_entry.set_placeholder_text("如 ctrl+shift+p / Return / ctrl+u")
-        self.shortcut_row.pack_start(self.shortcut_entry, True, True, 0)
-        btn_rec = Gtk.Button(label="录制")
-        btn_rec.connect("clicked", self._on_record)
-        self.shortcut_row.pack_start(btn_rec, False, False, 0)
-        box.pack_start(self.shortcut_row, False, False, 0)
-        self.shortcut_hint = Gtk.Label()
-        self.shortcut_hint.set_markup("<span foreground='#7b818a'>例: ctrl+c / ctrl+shift+P / alt+Tab / Return / BackSpace / Escape / Page_Up / Home / End</span>")
-        self.shortcut_hint.set_xalign(0.0)
-        box.pack_start(self.shortcut_hint, False, False, 0)
+        top_row = Gtk.Box(spacing=8)
+        self.search_entry = Gtk.Entry()
+        self.search_entry.set_placeholder_text("搜索功能（如 查找 / 翻页 / 复制 / ZCode / 常用语）")
+        self.search_entry.connect("changed", lambda *_a: self._rebuild_list())
+        top_row.pack_start(self.search_entry, True, True, 0)
+        self.group_combo = Gtk.ComboBoxText()
+        self.group_combo.append("all", "全部分类")
+        for grp in self._groups:
+            self.group_combo.append(grp.key, grp.label)
+        self.group_combo.set_active_id("all")
+        self.group_combo.connect("changed", lambda *_a: self._rebuild_list())
+        top_row.pack_start(self.group_combo, False, False, 0)
+        box.pack_start(top_row, False, False, 0)
 
-        # 系统动作
-        self.system_row = Gtk.Box(spacing=6)
-        self.system_combo = Gtk.ComboBoxText()
-        for sid, (label, _) in SYSTEM_ACTIONS.items():
-            self.system_combo.append(sid, label)
-        self.system_combo.set_active(0)
-        self.system_row.pack_start(self.system_combo, True, True, 0)
-        box.pack_start(self.system_row, False, False, 0)
+        self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.pack_start(_scrolled(self.list_box), True, True, 0)
 
-        # 应用
-        self.app_row = Gtk.Box(spacing=6)
-        self.app_entry = Gtk.Entry()
-        self.app_entry.set_placeholder_text("WM_CLASS (如 zcode / code / google-chrome / gnome-terminal)")
-        self.app_row.pack_start(self.app_entry, True, True, 0)
-        box.pack_start(self.app_row, False, False, 0)
+        # 自定义输入面板 (点击特殊项后显示)
+        self.special_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.special_hint = Gtk.Label()
+        self.special_hint.set_xalign(0.0)
+        self.special_hint.set_line_wrap(True)
+        self.special_entry = Gtk.Entry()
+        self.special_btn_row = Gtk.Box(spacing=8)
+        self.special_btn_record = Gtk.Button(label="录制")
+        self.special_btn_record.connect("clicked", self._on_record_special)
+        self.special_btn_row.pack_start(self.special_entry, True, True, 0)
+        self.special_btn_row.pack_start(self.special_btn_record, False, False, 0)
+        self.special_box.pack_start(self.special_hint, False, False, 0)
+        self.special_box.pack_start(self.special_btn_row, False, False, 0)
+        self.special_box.set_no_show_all(True)
+        box.pack_start(self.special_box, False, False, 0)
 
-        # 常用语
-        self.phrase_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.phrase_combo = Gtk.ComboBoxText()
-        self.phrase_combo.append("_custom", "自定义输入…")
-        if store:
-            for ph in store.phrases:
-                self.phrase_combo.append(str(ph.get("id", 0)),
-                                         f"{ph.get('id', '')}. {str(ph.get('zh', ''))[:26]}")
-        self.phrase_combo.set_active_id("_custom")
-        self.phrase_combo.connect("changed", self._on_phrase_combo_changed)
-        self.phrase_row.pack_start(self.phrase_combo, False, False, 0)
-        self.phrase_entry = Gtk.Entry()
-        self.phrase_entry.set_placeholder_text("常用语内容（单击即输入并上屏）")
-        self.phrase_row.pack_start(self.phrase_entry, False, False, 0)
-        box.pack_start(self.phrase_row, False, False, 0)
-
-        # 宏
-        self.macro_row = Gtk.Box(spacing=6)
-        self.macro_combo = Gtk.ComboBoxText()
-        if store:
-            for i, m in enumerate(store.macros):
-                self.macro_combo.append(str(i), str(m.get("name", f"组合 {i + 1}")))
-        self.macro_combo.set_active(0)
-        self.macro_row.pack_start(self.macro_combo, True, True, 0)
-        box.pack_start(self.macro_row, False, False, 0)
-
-        if current and current.kind != "disabled":
-            self.kind_combo.set_active_id(current.kind)
-            if current.kind == "shortcut":
-                self.shortcut_entry.set_text(str(current.value))
-            elif current.kind == "system":
-                self.system_combo.set_active_id(str(current.value))
-            elif current.kind == "app":
-                self.app_entry.set_text(str(current.value))
-            elif current.kind == "phrase":
-                self.phrase_entry.set_text(str(current.value))
-            elif current.kind == "macro":
-                name = current.meta.get("name", "")
-                if store:
-                    for i, m in enumerate(store.macros):
-                        if m.get("name") == name:
-                            self.macro_combo.set_active(i)
-                            break
-        else:
-            self.kind_combo.set_active_id("disabled")
-        self.kind_combo.connect("changed", self._on_kind_changed)
-        self._on_kind_changed(self.kind_combo)
         self.connect("response", self._on_response)
+        self._rebuild_list()
         self.show_all()
+        self._ok_btn = self.get_widget_for_response(Gtk.ResponseType.OK)
+        if self._ok_btn is not None:
+            self._ok_btn.set_sensitive(False)
 
-        if current and current.kind == "phrase" and store:
-            for ph in store.phrases:
-                if ph.get("zh") == current.value:
-                    self.phrase_combo.set_active_id(str(ph.get("id", 0)))
-                    break
+    def _rebuild_list(self) -> None:
+        if not hasattr(self, "list_box"):
+            return
+        _clear_box(self.list_box)
+        query = self.search_entry.get_text().strip().lower()
+        only_group = self.group_combo.get_active_id() if hasattr(self, "group_combo") else "all"
+        shown = 0
+        for grp in self._groups:
+            if only_group not in (None, "all") and grp.key != only_group:
+                continue
+            items: list[CatalogItem] = []
+            for it in grp.items:
+                hay = (it.label + " " + it.hint + " " + grp.label).lower()
+                if query and query not in hay:
+                    continue
+                items.append(it)
+            if not items:
+                continue
+            header = Gtk.Label()
+            header.set_markup(f"<b>{GLib.markup_escape_text(grp.label)}</b>")
+            header.set_xalign(0.0)
+            header.get_style_context().add_class("card-sub")
+            self.list_box.pack_start(header, False, False, 4)
+            for it in items:
+                btn = Gtk.Button()
+                btn.get_style_context().add_class("action-row")
+                btn.set_relief(Gtk.ReliefStyle.NONE)
+                hb = Gtk.Box(spacing=10)
+                lbl = Gtk.Label(label=it.label)
+                lbl.set_xalign(0.0)
+                lbl.set_hexpand(True)
+                lbl.get_style_context().add_class("action-row-name")
+                hb.pack_start(lbl, True, True, 0)
+                if it.hint:
+                    hl = Gtk.Label(label=it.hint)
+                    hl.set_xalign(1.0)
+                    hl.get_style_context().add_class("hint-small")
+                    hl.set_ellipsize(Pango.EllipsizeMode.END)
+                    hl.set_max_width_chars(34)
+                    hb.pack_end(hl, False, False, 0)
+                btn.add(hb)
+                btn.connect("clicked", self._on_item_clicked, it)
+                self.list_box.pack_start(btn, False, False, 0)
+                shown += 1
+        if shown == 0:
+            none = Gtk.Label(label="没有匹配的动作，换个关键词或分类试试。")
+            none.get_style_context().add_class("hint")
+            none.set_xalign(0.0)
+            self.list_box.pack_start(none, False, False, 8)
+        self.list_box.show_all()
 
-    def _on_phrase_combo_changed(self, combo: Gtk.ComboBoxText) -> None:
-        cid = combo.get_active_id()
-        if cid and cid != "_custom" and self.store:
-            for ph in self.store.phrases:
-                if str(ph.get("id", 0)) == cid:
-                    self.phrase_entry.set_text(str(ph.get("zh", "")))
-                    break
+    def _on_item_clicked(self, _btn, item: CatalogItem) -> None:
+        if item.action is not None:
+            self._pending = item.action
+            self.response(Gtk.ResponseType.OK)
+            return
+        self._special_kind = item.special or ""
+        self.special_box.set_no_show_all(False)
+        self.special_box.show_all()
+        self.special_entry.set_text("")
+        if self._special_kind == "custom_shortcut":
+            self.special_hint.set_markup(
+                "<span foreground='#b7bdc6'>自定义快捷键：输入 xdotool 语法"
+                "（如 ctrl+shift+p / Return / alt+Tab），或点「录制」直接按键盘组合。</span>")
+            self.special_entry.set_placeholder_text("如 ctrl+shift+p / Return / alt+Tab")
+            self.special_btn_record.set_visible(True)
+        elif self._special_kind == "custom_app":
+            self.special_hint.set_markup(
+                "<span foreground='#b7bdc6'>自定义应用：输入窗口类名 WM_CLASS"
+                "（如 zcode / code / google-chrome）或可执行程序名。</span>")
+            self.special_entry.set_placeholder_text("WM_CLASS 或程序名")
+            self.special_btn_record.set_visible(False)
+        elif self._special_kind == "custom_phrase":
+            self.special_hint.set_markup(
+                "<span foreground='#b7bdc6'>自定义常用语：输入要粘贴上屏的文字。</span>")
+            self.special_entry.set_placeholder_text("要输入的文字")
+            self.special_btn_record.set_visible(False)
+        if self._ok_btn is not None:
+            self._ok_btn.set_sensitive(True)
+        self.special_entry.grab_focus()
 
-    def _on_kind_changed(self, combo: Gtk.ComboBoxText) -> None:
-        kind = combo.get_active_id() or "disabled"
-        self.shortcut_row.set_visible(kind == "shortcut")
-        self.shortcut_hint.set_visible(kind == "shortcut")
-        self.system_row.set_visible(kind == "system")
-        self.app_row.set_visible(kind == "app")
-        self.phrase_row.set_visible(kind == "phrase")
-        self.macro_row.set_visible(kind == "macro")
-
-    def _on_record(self, _btn) -> None:
+    def _on_record_special(self, _btn) -> None:
         recorder = Gtk.Dialog(title="请按键盘组合键…", transient_for=self, modal=True)
         recorder.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL)
         recorder.set_default_size(340, 100)
@@ -2989,40 +3017,29 @@ class ActionDialog(Gtk.Dialog):
         recorder.connect("key-press-event", on_key)
         recorder.run()
         if captured:
-            self.shortcut_entry.set_text(captured[-1])
+            self.special_entry.set_text(captured[-1])
         recorder.destroy()
 
     def _on_response(self, dialog, response_id):
         if response_id != Gtk.ResponseType.OK:
             return
-        kind = self.kind_combo.get_active_id() or "disabled"
-        if kind == "disabled":
-            self.result = Action.disabled()
-        elif kind == "shortcut":
-            keys = self.shortcut_entry.get_text().strip()
-            self.result = Action.shortcut(keys) if keys else Action.disabled()
-        elif kind == "system":
-            self.result = Action.system(self.system_combo.get_active_id() or "esc")
-        elif kind == "app":
-            wm = self.app_entry.get_text().strip()
-            self.result = Action.app(wm) if wm else Action.disabled()
-        elif kind == "mouse":
-            self.result = Action.mouse_toggle()
-        elif kind == "phrase":
-            text = self.phrase_entry.get_text().strip()
-            self.result = Action.phrase(text) if text else Action.disabled()
-        elif kind == "macro":
-            idx = self.macro_combo.get_active()
-            if self.store and idx is not None and 0 <= idx < len(self.store.macros):
-                macro = self.store.macros[idx]
-                steps = [dict(s) if isinstance(s, dict) else s.to_dict()
-                         for s in (macro.get("steps") or [])]
-                self.result = Action.macro(steps, name=str(macro.get("name", "")))
-            else:
-                self.result = Action.disabled()
+        if self._pending is not None:
+            self.result = self._pending
+            return
+        if self._special_kind == "custom_shortcut":
+            keys = self.special_entry.get_text().strip()
+            if keys:
+                self.result = Action.shortcut(keys)
+        elif self._special_kind == "custom_app":
+            wm = self.special_entry.get_text().strip()
+            if wm:
+                self.result = Action.app(wm)
+        elif self._special_kind == "custom_phrase":
+            text = self.special_entry.get_text().strip()
+            if text:
+                self.result = Action.phrase(text)
 
 
-# ── 组合动作编辑器 ────────────────────────────────────────────────────────
 class MacroDialog(Gtk.Dialog):
     def __init__(self, parent, macro: dict, store: ProfileStore) -> None:
         super().__init__(title="编辑组合动作", transient_for=parent, modal=True)
