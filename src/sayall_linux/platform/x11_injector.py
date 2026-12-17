@@ -291,3 +291,117 @@ def list_running_windows(include_icons: bool = False) -> list[dict]:
 def list_running_classes() -> list[str]:
     """枚举当前 X11 顶层窗口的 WM_CLASS (小写去重, 保持窗口顺序)。"""
     return [w["cls"] for w in list_running_windows(include_icons=False)]
+
+
+def window_at_pointer() -> dict | None:
+    """返回当前鼠标指针下方最上层应用窗口的信息 (用于学习输入框/滚动区域)。
+
+    结果: {"cls", "x", "y", "w", "h", "rx", "ry", "px", "py"} — rx/ry 为指针在
+    窗口客户区内的归一化坐标 (0..1); 找不到返回 None。
+    """
+    try:
+        from Xlib import X
+        dpy = _x_display()
+        root = dpy.screen().root
+        probe = root.query_pointer()
+        px, py = int(probe.root_x), int(probe.root_y)
+        for win in reversed(root.query_tree().children):
+            try:
+                if win.id == root.id:
+                    continue
+                if win.get_attributes().map_state != X.IsViewable:
+                    continue
+                wm = win.get_wm_class()
+                if not wm:
+                    continue
+                geom = win.get_geometry()
+                tr = root.translate_coords(win, 0, 0)
+                if tr.x <= px < tr.x + geom.width and tr.y <= py < tr.y + geom.height:
+                    cls = (wm[1] or wm[0] or "").strip().lower()
+                    w = max(1, int(geom.width))
+                    h = max(1, int(geom.height))
+                    return {
+                        "cls": cls,
+                        "x": int(tr.x), "y": int(tr.y),
+                        "w": w, "h": h,
+                        "rx": round((px - tr.x) / w, 4),
+                        "ry": round((py - tr.y) / h, 4),
+                        "px": px, "py": py,
+                    }
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def active_window_info() -> dict | None:
+    """当前前台 (激活) 窗口信息: {"id", "cls", "x", "y", "w", "h"}。"""
+    try:
+        from Xlib import X
+        dpy = _x_display()
+        root = dpy.screen().root
+        atom = dpy.intern_atom("_NET_ACTIVE_WINDOW")
+        prop = root.get_full_property(atom, X.AnyPropertyType)
+        if prop is None or not len(prop.value):
+            return None
+        wid = int(prop.value[0])
+        if wid == 0:
+            return None
+        win = dpy.create_resource_object("window", wid)
+        wm = win.get_wm_class()
+        cls = ""
+        if wm:
+            cls = (wm[1] or wm[0] or "").strip().lower()
+        geom = win.get_geometry()
+        tr = root.translate_coords(win, 0, 0)
+        return {
+            "id": wid, "cls": cls,
+            "x": int(tr.x), "y": int(tr.y),
+            "w": max(1, int(geom.width)), "h": max(1, int(geom.height)),
+        }
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pointer_pos() -> tuple[int, int]:
+    try:
+        dpy = _x_display()
+        p = dpy.screen().root.query_pointer()
+        return int(p.root_x), int(p.root_y)
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
+def click_window_point(rx: float, ry: float) -> bool:
+    """在激活窗口的归一化坐标 (rx, ry) 处点击左键 (聚焦输入框), 随后恢复指针。"""
+    info = active_window_info()
+    if info is None:
+        return False
+    px = int(info["x"] + max(0.0, min(1.0, rx)) * info["w"])
+    py = int(info["y"] + max(0.0, min(1.0, ry)) * info["h"])
+    old_x, old_y = _pointer_pos()
+    ok = _run(["xdotool", "mousemove", str(px), str(py), "click", "1"], timeout=2.0) is not None
+    _run(["xdotool", "mousemove", str(old_x), str(old_y)], timeout=2.0)
+    return ok
+
+
+def wheel_scroll_at(rx: float, ry: float, ticks: int = 10, down: bool = False) -> bool:
+    """在激活窗口归一化坐标 (rx, ry) 处发送滚轮事件 (button 4 上 / 5 下), 随后恢复指针。"""
+    info = active_window_info()
+    if info is None:
+        return False
+    px = int(info["x"] + max(0.0, min(1.0, rx)) * info["w"])
+    py = int(info["y"] + max(0.0, min(1.0, ry)) * info["h"])
+    old_x, old_y = _pointer_pos()
+    btn = "5" if down else "4"
+    n = max(1, min(60, int(ticks)))
+    _run(["xdotool", "mousemove", str(px), str(py)], timeout=2.0)
+    _run(["xdotool", "click", "--repeat", str(n), "--delay", "12", btn], timeout=4.0)
+    _run(["xdotool", "mousemove", str(old_x), str(old_y)], timeout=2.0)
+    return True
+
+
+def activate_window_by_wm_class(wm_class: str) -> bool:
+    """按 WM_CLASS 激活窗口 (精确/包含匹配)。"""
+    return activate_window_by_class(wm_class)

@@ -15,6 +15,7 @@ from ..platform import x11_injector
 from ..stats import usage
 from ..ui.overlay import Overlays
 from .actions import ActionExecutor, MouseController
+from .focus_scroll import APP_PROFILES_PATH, FocusScrollStore
 from .presets import build_presets
 from .profiles import PROFILES_PATH, ProfileStore
 
@@ -90,6 +91,8 @@ class MappingEngine:
     def __init__(self) -> None:
         self.store = ProfileStore()
         self.store.load(presets=build_presets())
+        self.focus_scroll = FocusScrollStore()
+        self.focus_scroll.load()
         self.overlays = Overlays()
         self.overlay_mode: str = ""          # "" | "phrases" | "switcher"
         self._switcher_apps: list[dict] = []
@@ -98,6 +101,8 @@ class MappingEngine:
             "toggle_mouse_mode": self.toggle_mouse_mode,
             "open_phrases_wheel": self.open_phrases_wheel,
             "open_app_switcher": self.open_app_switcher,
+            "focus_input": self.focus_input,
+            "scroll_page": self.scroll_page,
         })
         self.mouse = MouseController(
             speed=int(self.store.mouse.get("speed", 16)),
@@ -254,6 +259,52 @@ class MappingEngine:
         self.overlay_mode = ""
         self.overlays.hide()
 
+    # ── 按 App 的「聚焦输入框」与「翻页滚动」────────────────────────────
+    async def focus_input(self) -> None:
+        """系统动作「聚焦输入框」: 按当前前台 App 的聚焦方式执行 (不改变按键绑定)。"""
+        wm = self.active_window or x11_injector.active_window_class()
+        prof = self.focus_scroll.get(wm)
+        if prof is None:
+            log.info("聚焦输入框: 当前 App (%s) 未在「聚焦与翻页」中配置", wm or "?")
+            return
+        if prof.focus_mode == "shortcut" and prof.focus_shortcut:
+            await asyncio.to_thread(x11_injector.send_keys, prof.focus_shortcut)
+            log.info("聚焦输入框: 发送 %s 的聚焦快捷键 %s", prof.name or prof.cls, prof.focus_shortcut)
+        elif prof.focus_mode == "click" and prof.focus_point:
+            ok = await asyncio.to_thread(
+                x11_injector.click_window_point,
+                float(prof.focus_point[0]), float(prof.focus_point[1]))
+            log.info("聚焦输入框: 点击定位 %s (%s)", prof.name or prof.cls,
+                     "成功" if ok else "失败")
+        else:
+            log.info("聚焦输入框: %s 尚未学习输入框位置/未录入快捷键",
+                     prof.name or prof.cls)
+
+    async def scroll_page(self, direction: str) -> None:
+        """系统动作「向上/向下翻页」: 按当前前台 App 的翻页方式滚动内容区。"""
+        wm = self.active_window or x11_injector.active_window_class()
+        prof = self.focus_scroll.get(wm)
+        mode = prof.scroll_mode if prof else "wheel"
+        if mode == "keyboard":
+            await asyncio.to_thread(
+                x11_injector.send_keys, "Prior" if direction == "up" else "Next")
+            log.info("翻页滚动 %s: 键盘 PageUp/PageDown (%s)", direction, wm or "?")
+            return
+        info = await asyncio.to_thread(x11_injector.active_window_info)
+        if info is None:
+            await asyncio.to_thread(
+                x11_injector.send_keys, "Prior" if direction == "up" else "Next")
+            return
+        rx, ry = 0.5, 0.5
+        if prof and prof.scroll_point:
+            rx, ry = float(prof.scroll_point[0]), float(prof.scroll_point[1])
+        h = max(200, int(info.get("h", 800)))
+        ticks = max(4, min(30, int(h * 0.85 / 60)))
+        ok = await asyncio.to_thread(
+            x11_injector.wheel_scroll_at, rx, ry, ticks, direction == "down")
+        log.info("翻页滚动 %s: 滚轮 ticks=%d @(%.2f,%.2f) %s (%s)",
+                 direction, ticks, rx, ry, "成功" if ok else "失败", wm or "?")
+
     # ── 鼠标模式 ─────────────────────────────────────────────────────────
     async def toggle_mouse_mode(self) -> None:
         self.mouse.enabled = not self.mouse.enabled
@@ -271,12 +322,18 @@ class MappingEngine:
 
     async def run_focus_polling(self, interval: float = 0.4) -> None:
         last_mtime = self._profiles_mtime()
+        last_fs_mtime = self._fs_mtime()
         while not self._stop.is_set():
             mtime = self._profiles_mtime()
             if mtime and mtime != last_mtime:
                 last_mtime = mtime
                 self.reload_profiles()
                 log.info("键位配置已热加载")
+            fs_mtime = self._fs_mtime()
+            if fs_mtime and fs_mtime != last_fs_mtime:
+                last_fs_mtime = fs_mtime
+                self.focus_scroll.load()
+                log.info("聚焦与翻页配置已热加载")
             wm_class = x11_injector.active_window_class()
             if wm_class:
                 self.active_window = wm_class
@@ -289,6 +346,13 @@ class MappingEngine:
     def _profiles_mtime() -> float:
         try:
             return os.path.getmtime(PROFILES_PATH)
+        except OSError:
+            return 0.0
+
+    @staticmethod
+    def _fs_mtime() -> float:
+        try:
+            return os.path.getmtime(APP_PROFILES_PATH)
         except OSError:
             return 0.0
 

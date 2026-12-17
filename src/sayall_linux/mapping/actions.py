@@ -45,6 +45,7 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "media_next": ("下一曲", "XF86AudioNext"),
     "phrases_wheel": ("打开常用语轮盘", "__phrases_wheel__"),
     "app_switcher": ("快速切换应用", "__app_switcher__"),
+    "focus_input": ("聚焦输入框", "__focus_input__"),
 }
 
 
@@ -213,6 +214,17 @@ class ActionExecutor:
             cb = self.callbacks.get("open_app_switcher")
             if cb:
                 await cb()
+        elif action_id == "focus_input":
+            cb = self.callbacks.get("focus_input")
+            if cb:
+                await cb()
+        elif action_id in ("page_up", "page_down"):
+            cb = self.callbacks.get("scroll_page")
+            if cb:
+                await cb("up" if action_id == "page_up" else "down")
+            else:
+                _, keys = SYSTEM_ACTIONS[action_id]
+                await asyncio.to_thread(x11_injector.send_keys, keys)
         elif action_id in SYSTEM_ACTIONS:
             _, keys = SYSTEM_ACTIONS[action_id]
             await asyncio.to_thread(x11_injector.send_keys, keys)

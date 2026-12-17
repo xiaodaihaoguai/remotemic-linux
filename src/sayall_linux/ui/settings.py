@@ -22,8 +22,10 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 from ..config import CONFIG_PATH, load_config, save_config
 from ..constants import KEY_MAP
 from ..mapping.actions import SYSTEM_ACTIONS, Action
+from ..mapping.focus_scroll import FOCUS_MODE_LABELS, SCROLL_MODE_LABELS, FocusScrollStore
 from ..mapping.presets import build_presets
 from ..mapping.profiles import ProfileStore
+from ..platform import x11_injector
 from ..runtime_state import (
     read_status,
     restart_daemon,
@@ -137,6 +139,10 @@ scale slider { background-color: #ecedef; border: 1px solid #8b919a; border-radi
                min-width: 14px; min-height: 14px; }
 separator { background-color: #32343b; }
 .dialog-bg { background-color: #202126; }
+.fs-app-row { background-color: #25262b; background-image: none; border: 1px solid #32343b;
+              border-radius: 10px; padding: 8px 10px; box-shadow: none; }
+.fs-app-row:hover { background-color: #2c2f36; }
+.fs-app-row.selected { border: 2px solid #4f8df7; background-color: #272a32; }
 """
 
 
@@ -302,6 +308,10 @@ class SettingsApp:
     def __init__(self, initial_page: str = "keys") -> None:
         self.store = ProfileStore()
         self.store.load(presets=build_presets())
+        self.fs_store = FocusScrollStore()
+        self.fs_store.load()
+        self.fs_selected: str = ""
+        self._fs_msg: str = ""
         self.current_profile = "default"
         self.selected_key = "ok"
         self.key_cards: dict[str, Gtk.Widget] = {}
@@ -460,8 +470,8 @@ class SettingsApp:
             self._refresh_scroll_page()
         elif key == "history":
             self._refresh_history_page()
-        if hasattr(self, "lines_canvas"):
-            self.lines_canvas.queue_draw()
+        if hasattr(self, "keys_base"):
+            self.keys_base.queue_draw()
 
     # ── 页 1: 按键映射 (视觉遥控器 + 卡片 + 连线) ─────────────────────────
     def _build_keys_page(self) -> Gtk.Widget:
@@ -495,8 +505,7 @@ class SettingsApp:
         self.pills_box = Gtk.Box(spacing=8)
         page.pack_start(self.pills_box, False, False, 0)
 
-        # 三列布局: 左卡 | 遥控器 | 右卡 + 连线覆盖层
-        self.content_overlay = Gtk.Overlay()
+        # 三列布局: 左卡 | 遥控器 | 右卡 (连线直接画在容器底层, 不拦截点击)
         base = Gtk.Box(spacing=18)
         base.set_margin_top(4)
 
@@ -521,13 +530,10 @@ class SettingsApp:
         base.pack_start(center_box, True, True, 0)
         base.pack_start(right_col, False, False, 0)
 
-        self.content_overlay.add(base)
-        self.lines_canvas = Gtk.DrawingArea()
-        self.lines_canvas.connect("draw", self._draw_connector_lines)
-        self.content_overlay.add_overlay(self.lines_canvas)
-        self.content_overlay.set_overlay_pass_through(self.lines_canvas, True)
-
-        page.pack_start(_scrolled(self.content_overlay), True, True, 0)
+        # 连线画在 base 的 draw 里 (RUN_LAST 前执行 → 位于卡片下层且绝不拦截鼠标/键盘事件)
+        base.connect("draw", self._draw_connector_lines)
+        self.keys_base = base
+        page.pack_start(_scrolled(base), True, True, 0)
         self._refresh_profile_pills()
         return page
 
@@ -655,8 +661,8 @@ class SettingsApp:
         if hasattr(self, "remote_canvas"):
             self.remote_canvas.selected = logical
             self.remote_canvas.queue_draw()
-        if hasattr(self, "lines_canvas"):
-            self.lines_canvas.queue_draw()
+        if hasattr(self, "keys_base"):
+            self.keys_base.queue_draw()
 
     def _on_cell_clicked(self, _btn, logical: str, gesture: str) -> None:
         if logical == "voice":
@@ -765,162 +771,556 @@ class SettingsApp:
     def _lines_tick(self) -> bool:
         try:
             if self.stack.get_visible_child_name() == "keys" and self.win.get_mapped():
-                self.lines_canvas.queue_draw()
+                self.keys_base.queue_draw()
         except Exception:  # noqa: BLE001
             pass
         return True
 
-    # ── 页 2: 聚焦与翻页 ─────────────────────────────────────────────────
+    # ── 页 2: 聚焦与翻页 (按 App: 输入框聚焦 + 翻页滚动) ──────────────────
     def _build_scroll_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.set_margin_top(14)
         page.set_margin_start(18)
         page.set_margin_end(18)
-        page.pack_start(_heading("聚焦与翻页", "音量键翻页 / 滚动 / 标签切换 — 无需输入框焦点，任何应用生效"), False, False, 0)
+        page.pack_start(_heading(
+            "聚焦与翻页",
+            "按 App 单独设置输入框聚焦与翻页滚动；只要该 App 在前台就能用，不会改变按键绑定。"),
+            False, False, 0)
 
-        # 翻页/滚动配置卡
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        card.get_style_context().add_class("card")
-        t = Gtk.Label(label="音量键动作（当前方案: 默认）")
-        t.get_style_context().add_class("card-title")
-        t.set_xalign(0.0)
-        card.pack_start(t, False, False, 0)
+        self.fs_msg_lbl = Gtk.Label(label="")
+        self.fs_msg_lbl.set_xalign(0.0)
+        self.fs_msg_lbl.get_style_context().add_class("hint")
+        page.pack_start(self.fs_msg_lbl, False, False, 0)
 
-        self.scroll_rows: dict[tuple[str, str], Gtk.Label] = {}
-        grid = Gtk.Grid()
-        grid.set_row_spacing(8)
-        grid.set_column_spacing(12)
-        row = 0
-        for logical, gesture in (("volume_up", "single"), ("volume_down", "single"),
-                                 ("volume_up", "double"), ("volume_down", "double")):
-            name = Gtk.Label(label=f"{KEY_LABELS[logical]} · {GESTURE_LABELS[gesture]}")
-            name.set_xalign(0.0)
-            name.set_size_request(140, -1)
-            grid.attach(name, 0, row, 1, 1)
-            val = Gtk.Label(label="—")
-            val.set_xalign(0.0)
-            val.get_style_context().add_class("row-accent")
-            grid.attach(val, 1, row, 1, 1)
-            btn = Gtk.Button(label="编辑")
-            btn.connect("clicked", self._on_edit_volume_action, logical, gesture)
-            grid.attach(btn, 2, row, 1, 1)
-            self.scroll_rows[(logical, gesture)] = val
-            row += 1
-        card.pack_start(grid, False, False, 0)
+        body = Gtk.Box(spacing=14)
+        body.set_vexpand(True)
 
-        quick = Gtk.Box(spacing=8)
-        for label, fn in (
-            ("上下翻页 (PageUp/PageDown)", self._preset_page_updown),
-            ("平滑滚动 (滚轮)", self._preset_scroll),
-            ("切换标签页 (Ctrl+Tab)", self._preset_tabs),
-            ("恢复系统音量", self._preset_volume),
-        ):
-            b = Gtk.Button(label=label)
-            b.connect("clicked", lambda _w, f=fn: f())
-            quick.pack_start(b, False, False, 0)
-        card.pack_start(quick, False, False, 0)
+        # 左列: 已添加的 App
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        left.set_size_request(320, -1)
+        lt = Gtk.Label(label="已添加的 App")
+        lt.get_style_context().add_class("card-title")
+        lt.set_xalign(0.0)
+        left.pack_start(lt, False, False, 0)
+        self.fs_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        left.pack_start(_scrolled(self.fs_list_box), True, True, 0)
+        btn_add = Gtk.Button(label="＋ 添加 App")
+        btn_add.connect("clicked", self._on_fs_add_app)
+        left.pack_start(btn_add, False, False, 0)
+        body.pack_start(left, False, False, 0)
 
-        hint = Gtk.Label()
-        hint.set_markup("<span foreground='#8b919a'>说明: 音量键单击默认控制系统音量。设为翻页/滚动后可在任意窗口滚动内容或翻页（滚轮不依赖输入框焦点，PageUp/PageDown 适合网页/编辑器）。</span>")
-        hint.set_xalign(0.0)
-        hint.set_line_wrap(True)
-        card.pack_start(hint, False, False, 0)
-        page.pack_start(card, False, False, 0)
-
-        # 全局按键 / 窗口切换
-        card2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        card2.get_style_context().add_class("card")
-        t2 = Gtk.Label(label="全局按键与窗口切换")
-        t2.get_style_context().add_class("card-title")
-        t2.set_xalign(0.0)
-        card2.pack_start(t2, False, False, 0)
-        self.global_rows: dict[tuple[str, str], Gtk.Label] = {}
-        grid2 = Gtk.Grid()
-        grid2.set_row_spacing(8)
-        grid2.set_column_spacing(12)
-        row = 0
-        for logical in GLOBAL_KEYS:
-            for gesture in EDITABLE_GESTURES:
-                name = Gtk.Label(label=f"{KEY_LABELS[logical]} · {GESTURE_LABELS[gesture]}")
-                name.set_xalign(0.0)
-                name.set_size_request(140, -1)
-                grid2.attach(name, 0, row, 1, 1)
-                val = Gtk.Label(label="—")
-                val.set_xalign(0.0)
-                val.get_style_context().add_class("row-accent")
-                grid2.attach(val, 1, row, 1, 1)
-                btn = Gtk.Button(label="编辑")
-                btn.connect("clicked", self._on_edit_global_action, logical, gesture)
-                grid2.attach(btn, 2, row, 1, 1)
-                self.global_rows[(logical, gesture)] = val
-                row += 1
-        card2.pack_start(grid2, False, False, 0)
-        page.pack_start(card2, False, False, 0)
-
-        # 鼠标滚动提示
-        card3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        card3.get_style_context().add_class("card")
-        t3 = Gtk.Label(label="鼠标模式下的方向键")
-        t3.get_style_context().add_class("card-title")
-        t3.set_xalign(0.0)
-        card3.pack_start(t3, False, False, 0)
-        d3 = Gtk.Label(label="开启鼠标模式后，方向键将移动鼠标指针，OK 左键、返回 右键；指针速度可在「鼠标模式」页调整。")
-        d3.get_style_context().add_class("hint")
-        d3.set_xalign(0.0)
-        d3.set_line_wrap(True)
-        card3.pack_start(d3, False, False, 0)
-        b3 = Gtk.Button(label="前往鼠标模式设置")
-        b3.set_halign(Gtk.Align.START)
-        b3.connect("clicked", lambda _b: self._switch_page("mouse"))
-        card3.pack_start(b3, False, False, 0)
-        page.pack_start(card3, False, False, 0)
-        return _scrolled(page)
+        # 右列: 选中 App 详情
+        self.fs_detail_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.pack_start(_scrolled(self.fs_detail_box), True, True, 0)
+        page.pack_start(body, True, True, 0)
+        self._refresh_scroll_page()
+        return page
 
     def _refresh_scroll_page(self) -> None:
-        d = self.store.profiles["default"]
-        for (logical, gesture), lbl in self.scroll_rows.items():
-            act = d.action(logical, gesture)
-            lbl.set_text(act.display() if act and act.kind != "disabled" else "无动作")
-        for (logical, gesture), lbl in self.global_rows.items():
-            act = self.store.global_keys.get(logical, {}).get(gesture)
-            lbl.set_text(act.display() if act and act.kind != "disabled" else "无动作")
+        if not hasattr(self, "fs_list_box"):
+            return
+        self.fs_store.load()
+        if self.fs_selected and self.fs_selected not in self.fs_store.apps:
+            self.fs_selected = ""
+        if not self.fs_selected and self.fs_store.apps:
+            self.fs_selected = next(iter(self.fs_store.apps))
+        if hasattr(self, "fs_msg_lbl"):
+            self.fs_msg_lbl.set_text(self._fs_msg)
 
-    def _on_edit_volume_action(self, _btn, logical: str, gesture: str) -> None:
-        d = self.store.profiles["default"]
-        dialog = ActionDialog(self.win, d.action(logical, gesture), store=self.store)
-        if dialog.run() == Gtk.ResponseType.OK:
-            d.set(logical, gesture, dialog.result)
-            self.store.save()
-            self._refresh_scroll_page()
-        dialog.destroy()
+        _clear_box(self.fs_list_box)
+        if not self.fs_store.apps:
+            hint = Gtk.Label(
+                label="还没有添加任何 App。添加后可以为它单独设置输入框聚焦和翻页滚动；"
+                      "这两项只要该 App 在前台就能用。")
+            hint.get_style_context().add_class("hint")
+            hint.set_xalign(0.0)
+            hint.set_line_wrap(True)
+            self.fs_list_box.pack_start(hint, False, False, 0)
+        for cls, prof in self.fs_store.apps.items():
+            btn = Gtk.Button()
+            btn.get_style_context().add_class("fs-app-row")
+            if cls == self.fs_selected:
+                btn.get_style_context().add_class("selected")
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            bv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            nm = Gtk.Label()
+            nm.set_markup(f"<b>{GLib.markup_escape_text(prof.name or cls)}</b>")
+            nm.set_xalign(0.0)
+            sub = Gtk.Label(label=prof.status_line())
+            sub.get_style_context().add_class("hint")
+            sub.set_xalign(0.0)
+            sub.set_line_wrap(True)
+            bv.pack_start(nm, False, False, 0)
+            bv.pack_start(sub, False, False, 0)
+            btn.add(bv)
+            btn.connect("clicked", self._on_fs_select, cls)
+            self.fs_list_box.pack_start(btn, False, False, 0)
+        self.fs_list_box.show_all()
+        self._rebuild_fs_detail()
 
-    def _on_edit_global_action(self, _btn, logical: str, gesture: str) -> None:
-        cur = self.store.global_keys.get(logical, {}).get(gesture)
-        dialog = ActionDialog(self.win, cur, store=self.store)
-        if dialog.run() == Gtk.ResponseType.OK:
-            self.store.global_keys.setdefault(logical, {})[gesture] = dialog.result
-            self.store.save()
-            self._refresh_scroll_page()
-        dialog.destroy()
-
-    def _apply_volume_preset(self, up: Action, down: Action) -> None:
-        d = self.store.profiles["default"]
-        d.set("volume_up", "single", up)
-        d.set("volume_down", "single", down)
-        self.store.save()
+    def _on_fs_select(self, _btn, cls: str) -> None:
+        self.fs_selected = cls
+        self._fs_msg = ""
         self._refresh_scroll_page()
 
-    def _preset_page_updown(self) -> None:
-        self._apply_volume_preset(Action.system("page_up"), Action.system("page_down"))
+    def _rebuild_fs_detail(self) -> None:
+        _clear_box(self.fs_detail_box)
+        prof = self.fs_store.apps.get(self.fs_selected) if self.fs_selected else None
+        if prof is None:
+            hint = Gtk.Label()
+            hint.set_markup(
+                "<span foreground='#7b818a'>在左侧选择一个 App，或点击「添加 App」开始配置。\n\n"
+                "• 聚焦：按下绑定了「聚焦输入框」系统动作的按键时，自动把光标放到该 App 的输入框；\n"
+                "• 翻页：按下「向上翻页 / 向下翻页」动作时，在该 App 的内容区域滚动一页，不移动键盘焦点。\n"
+                "这两项只要该 App 在前台就能用，与「打开应用」按键无关，也不会改变按键绑定。</span>")
+            hint.set_xalign(0.0)
+            hint.set_line_wrap(True)
+            hint.set_max_width_chars(70)
+            self.fs_detail_box.pack_start(hint, False, False, 0)
+            self.fs_detail_box.show_all()
+            return
 
-    def _preset_scroll(self) -> None:
-        self._apply_volume_preset(Action.system("scroll_up"), Action.system("scroll_down"))
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.get_style_context().add_class("card")
+        title = Gtk.Label()
+        title.set_markup(
+            f"{GLib.markup_escape_text(prof.name or prof.cls)}  "
+            f"<span foreground='#7b818a'>{GLib.markup_escape_text(prof.cls)}</span>")
+        title.get_style_context().add_class("card-title")
+        title.set_xalign(0.0)
+        card.pack_start(title, False, False, 0)
+        status = Gtk.Label(label=prof.status_line())
+        status.get_style_context().add_class("hint")
+        status.set_xalign(0.0)
+        card.pack_start(status, False, False, 0)
 
-    def _preset_tabs(self) -> None:
-        self._apply_volume_preset(Action.system("tab_next"), Action.system("tab_prev"))
+        # ── 聚焦方式 ──────────────────────────────────────────────────
+        sec1 = Gtk.Label()
+        sec1.set_markup("<b>聚焦方式</b>")
+        sec1.set_xalign(0.0)
+        card.pack_start(sec1, False, False, 2)
+        opt_row = Gtk.Box(spacing=8)
+        for mode, label in FOCUS_MODE_LABELS.items():
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            if prof.focus_mode == mode:
+                b.get_style_context().add_class("active")
+            b.connect("clicked", self._on_fs_focus_mode, prof.cls, mode)
+            opt_row.pack_start(b, False, False, 0)
+        card.pack_start(opt_row, False, False, 0)
 
-    def _preset_volume(self) -> None:
-        self._apply_volume_preset(Action.system("volume_up"), Action.system("volume_down"))
+        if prof.focus_mode == "click":
+            if prof.focus_point:
+                txt = "输入框位置：已记录 (%.0f%%, %.0f%%)" % (
+                    prof.focus_point[0] * 100, prof.focus_point[1] * 100)
+            else:
+                txt = "输入框位置：尚未学习（待学习或验证）"
+            st = Gtk.Label(label=txt)
+            st.get_style_context().add_class("hint")
+            st.set_xalign(0.0)
+            card.pack_start(st, False, False, 0)
+            brow = Gtk.Box(spacing=8)
+            b_learn = Gtk.Button(label="学习输入框位置")
+            b_learn.connect("clicked", self._on_fs_learn_focus, prof.cls)
+            brow.pack_start(b_learn, False, False, 0)
+            b_test = Gtk.Button(label="测试聚焦")
+            b_test.connect("clicked", self._on_fs_test_focus, prof.cls)
+            brow.pack_start(b_test, False, False, 0)
+            card.pack_start(brow, False, False, 0)
+            hint = Gtk.Label()
+            hint.set_markup(
+                "<span foreground='#7b818a'>学习：切换到目标 App，把鼠标移到它的输入框上（无需点击），"
+                "5 秒倒计时结束后自动记录该位置。执行「聚焦输入框」时会在该位置点击以聚焦输入框，"
+                "不读取输入内容；窗口移动/缩放后按相对位置换算。</span>")
+            hint.set_xalign(0.0)
+            hint.set_line_wrap(True)
+            card.pack_start(hint, False, False, 0)
+        elif prof.focus_mode == "shortcut":
+            st = Gtk.Label(
+                label=("聚焦快捷键：" + prof.focus_shortcut) if prof.focus_shortcut
+                else "聚焦快捷键：尚未录入")
+            st.get_style_context().add_class("hint")
+            st.set_xalign(0.0)
+            card.pack_start(st, False, False, 0)
+            brow = Gtk.Box(spacing=8)
+            b_rec = Gtk.Button(label="录入聚焦快捷键")
+            b_rec.connect("clicked", self._on_fs_record_shortcut, prof.cls)
+            brow.pack_start(b_rec, False, False, 0)
+            b_test = Gtk.Button(label="测试聚焦")
+            b_test.connect("clicked", self._on_fs_test_focus, prof.cls)
+            brow.pack_start(b_test, False, False, 0)
+            card.pack_start(brow, False, False, 0)
+            hint = Gtk.Label()
+            hint.set_markup(
+                "<span foreground='#7b818a'>这个 App 有自带的聚焦快捷键？录入后，"
+                "执行「聚焦输入框」时会先激活该 App 再发送这个快捷键。</span>")
+            hint.set_xalign(0.0)
+            hint.set_line_wrap(True)
+            card.pack_start(hint, False, False, 0)
+        else:
+            hint = Gtk.Label()
+            hint.set_markup("<span foreground='#7b818a'>只打开 App：不自动聚焦输入框。</span>")
+            hint.set_xalign(0.0)
+            hint.set_line_wrap(True)
+            card.pack_start(hint, False, False, 0)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        card.pack_start(sep, False, False, 4)
+
+        # ── 翻页滚动 ──────────────────────────────────────────────────
+        sec2 = Gtk.Label()
+        sec2.set_markup("<b>翻页滚动</b>")
+        sec2.set_xalign(0.0)
+        card.pack_start(sec2, False, False, 2)
+        srow = Gtk.Box(spacing=8)
+        for mode, label in SCROLL_MODE_LABELS.items():
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            if prof.scroll_mode == mode:
+                b.get_style_context().add_class("active")
+            b.connect("clicked", self._on_fs_scroll_mode, prof.cls, mode)
+            srow.pack_start(b, False, False, 0)
+        card.pack_start(srow, False, False, 0)
+        if prof.scroll_point:
+            stxt = "滚动区域：已学习 (%.0f%%, %.0f%%)" % (
+                prof.scroll_point[0] * 100, prof.scroll_point[1] * 100)
+        else:
+            stxt = "滚动区域：内置预设（窗口中心）"
+        sl = Gtk.Label(label=stxt)
+        sl.get_style_context().add_class("hint")
+        sl.set_xalign(0.0)
+        card.pack_start(sl, False, False, 0)
+        srow2 = Gtk.Box(spacing=8)
+        b_learn_s = Gtk.Button(label="学习滚动区域")
+        b_learn_s.connect("clicked", self._on_fs_learn_scroll, prof.cls)
+        srow2.pack_start(b_learn_s, False, False, 0)
+        b_reset_s = Gtk.Button(label="恢复预置")
+        b_reset_s.set_sensitive(bool(prof.scroll_point))
+        b_reset_s.connect("clicked", self._on_fs_reset_scroll, prof.cls)
+        srow2.pack_start(b_reset_s, False, False, 0)
+        card.pack_start(srow2, False, False, 0)
+        shint = Gtk.Label()
+        shint.set_markup(
+            "<span foreground='#7b818a'>滚轮翻页：执行「向上/向下翻页」时把指针移到滚动区域发送滚轮"
+            "（不移动键盘焦点，完成后恢复指针）；键盘翻页：直接发送 PageUp/PageDown。"
+            "学习滚动区域：把鼠标移到该 App 的内容区，倒计时结束自动记录。</span>")
+        shint.set_xalign(0.0)
+        shint.set_line_wrap(True)
+        card.pack_start(shint, False, False, 0)
+
+        sep2 = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        card.pack_start(sep2, False, False, 4)
+
+        # ── 哪些按键会打开它 ─────────────────────────────────────────
+        bindings = self._find_app_bindings(prof.cls)
+        sec3 = Gtk.Label()
+        sec3.set_markup("<b>哪些按键会打开它</b>")
+        sec3.set_xalign(0.0)
+        card.pack_start(sec3, False, False, 2)
+        if bindings:
+            for text in bindings:
+                bl = Gtk.Label(label="• " + text)
+                bl.get_style_context().add_class("hint")
+                bl.set_xalign(0.0)
+                card.pack_start(bl, False, False, 0)
+        else:
+            bl = Gtk.Label(
+                label="还没有按键会打开这个 App，可在按键映射页的「切换 / 打开应用窗口」里选择它。")
+            bl.get_style_context().add_class("hint")
+            bl.set_xalign(0.0)
+            bl.set_line_wrap(True)
+            card.pack_start(bl, False, False, 0)
+        brow = Gtk.Box(spacing=8)
+        b_keys = Gtk.Button(label="去按键页")
+        b_keys.connect("clicked", lambda _b: self._switch_page("keys"))
+        brow.pack_start(b_keys, False, False, 0)
+        b_del = Gtk.Button(label="删除这个 App 的设置")
+        b_del.get_style_context().add_class("danger")
+        if bindings:
+            b_del.set_sensitive(False)
+            b_del.set_tooltip_text(f"还有 {len(bindings)} 处绑定在使用它，先解绑才能删除设置。")
+        else:
+            b_del.connect("clicked", self._on_fs_delete, prof.cls)
+        brow.pack_start(b_del, False, False, 0)
+        if bindings:
+            blk = Gtk.Label(label=f"还有 {len(bindings)} 处绑定在使用它，先解绑才能删除设置。")
+            blk.get_style_context().add_class("hint")
+            blk.set_xalign(0.0)
+            brow.pack_start(blk, False, False, 0)
+        card.pack_start(brow, False, False, 0)
+
+        self.fs_detail_box.pack_start(card, False, False, 0)
+        self.fs_detail_box.show_all()
+
+    def _find_app_bindings(self, cls: str) -> list[str]:
+        target = cls.strip().lower()
+        out: list[str] = []
+
+        def matches(act: Action | None) -> bool:
+            return (act is not None and act.kind == "app"
+                    and str(act.value or "").strip().lower() == target)
+
+        for logical, gestures in self.store.global_keys.items():
+            for gesture, act in gestures.items():
+                if matches(act):
+                    out.append(f"全局按键 · {KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)}")
+        for pname, profile in self.store.profiles.items():
+            for logical, gestures in profile.keys.items():
+                if logical in GLOBAL_KEYS:
+                    continue
+                for gesture, act in gestures.items():
+                    if matches(act):
+                        out.append(f"方案 {pname} · {KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)}")
+        return out
+
+    def _on_fs_focus_mode(self, _btn, cls: str, mode: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        prof.focus_mode = mode
+        self.fs_store.save()
+        self._fs_msg = ""
+        self._refresh_scroll_page()
+
+    def _on_fs_scroll_mode(self, _btn, cls: str, mode: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        prof.scroll_mode = mode
+        self.fs_store.save()
+        self._refresh_scroll_page()
+
+    def _on_fs_reset_scroll(self, _btn, cls: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        prof.scroll_point = None
+        self.fs_store.save()
+        self._fs_msg = "已恢复内置预设（窗口中心）"
+        self._refresh_scroll_page()
+
+    def _on_fs_add_app(self, _btn) -> None:
+        from ..mapping.engine import APP_LABELS
+        windows = x11_injector.list_running_windows(include_icons=False)
+        seen: set[str] = set()
+        options: list[tuple[str, str]] = []
+        for w in windows:
+            cls = str(w.get("cls", ""))
+            if not cls or cls in seen or cls == "sayall-linux":
+                continue
+            seen.add(cls)
+            options.append((cls, APP_LABELS.get(cls, cls)))
+        options.sort(key=lambda x: x[1].lower())
+
+        dialog = Gtk.Dialog(title="添加 App", transient_for=self.win, modal=True)
+        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                           Gtk.STOCK_OK, Gtk.ResponseType.OK)
+        dialog.set_default_size(460, 220)
+        box = dialog.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_top(12)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+        box.pack_start(Gtk.Label(label="选择正在运行的应用："), False, False, 0)
+        combo = Gtk.ComboBoxText()
+        for cls, label in options:
+            combo.append(cls, f"{label}  ({cls})")
+        if options:
+            combo.set_active(0)
+        box.pack_start(combo, False, False, 0)
+        box.pack_start(Gtk.Label(label="或手动输入窗口类名 (WM_CLASS)："), False, False, 6)
+        entry = Gtk.Entry()
+        entry.set_placeholder_text("如 zcode / code / google-chrome")
+        box.pack_start(entry, False, False, 0)
+        box.show_all()
+        if dialog.run() == Gtk.ResponseType.OK:
+            cls = entry.get_text().strip().lower() or (combo.get_active_id() or "")
+            if cls:
+                friendly = APP_LABELS.get(cls, cls)
+                # 从运行窗口选项中查名称
+                for c, label in options:
+                    if c == cls:
+                        friendly = label
+                        break
+                prof = self.fs_store.add(cls, name=friendly)
+                if not prof.name or prof.name == cls:
+                    prof.name = friendly
+                self.fs_store.save()
+                self.fs_selected = cls
+                self._fs_msg = f"已添加「{prof.name}」"
+                self._refresh_scroll_page()
+        dialog.destroy()
+
+    def _on_fs_delete(self, _btn, cls: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        if self._find_app_bindings(cls):
+            self._fs_msg = "还有按键绑定在使用它，先解绑才能删除设置。"
+            self._refresh_scroll_page()
+            return
+        dialog = Gtk.MessageDialog(
+            transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text=f"删除「{prof.name or cls}」的设置？")
+        dialog.format_secondary_text("只会删除 SayAll-Linux 里针对这个 App 的聚焦与翻页设置，不会卸载或改动 App 本身。")
+        if dialog.run() == Gtk.ResponseType.YES:
+            self.fs_store.remove(cls)
+            self.fs_store.save()
+            self.fs_selected = ""
+            self._fs_msg = "已删除设置"
+            self._refresh_scroll_page()
+        dialog.destroy()
+
+    # ── 学习输入框位置 / 滚动区域 (5 秒倒计时后读取鼠标下窗口) ──────────
+    def _on_fs_learn_focus(self, _btn, cls: str) -> None:
+        self._start_fs_capture(cls, "focus")
+
+    def _on_fs_learn_scroll(self, _btn, cls: str) -> None:
+        self._start_fs_capture(cls, "scroll")
+
+    def _start_fs_capture(self, cls: str, kind: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        app_name = prof.name or cls
+        what = "输入框" if kind == "focus" else "滚动区域（内容区）"
+        win = Gtk.Window(title="学习" + what)
+        win.set_transient_for(self.win)
+        win.set_modal(False)
+        win.set_keep_above(True)
+        win.set_decorated(False)
+        win.set_default_size(480, 96)
+        win.set_accept_focus(False)
+        win.set_position(Gtk.WindowPosition.CENTER)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(14)
+        box.set_margin_bottom(14)
+        box.set_margin_start(16)
+        box.set_margin_end(16)
+        l1 = Gtk.Label()
+        l1.set_markup(f"<b>学习「{GLib.markup_escape_text(app_name)}」的{what}</b>")
+        l2 = Gtk.Label()
+        l2.set_line_wrap(True)
+        l2.set_justify(Gtk.Justification.CENTER)
+        box.pack_start(l1, False, False, 0)
+        box.pack_start(l2, False, False, 0)
+        win.add(box)
+        win.get_style_context().add_class("fs-capture")
+        win.show_all()
+
+        state = {"remain": 5}
+
+        def set_text() -> None:
+            l2.set_text(
+                f"请切换到「{app_name}」，把鼠标移到它的{what}上（无需点击），"
+                f"{state['remain']} 秒后自动记录")
+
+        set_text()
+
+        def tick() -> bool:
+            if not win.get_visible():
+                return False
+            state["remain"] -= 1
+            if state["remain"] <= 0:
+                win.destroy()
+                self._finish_fs_capture(cls, kind, prof)
+                return False
+            set_text()
+            return True
+
+        GLib.timeout_add(1000, tick)
+
+    def _finish_fs_capture(self, cls: str, kind: str, prof) -> None:
+        info = x11_injector.window_at_pointer()
+        if info is None:
+            self._fs_msg = "未检测到鼠标下方的应用窗口，请重试。"
+        else:
+            got = str(info.get("cls", ""))
+            if got != cls and cls not in got and got not in cls:
+                self._fs_msg = f"检测到的是「{got}」，不是「{prof.name or cls}」；请切换到目标 App 后重试。"
+            else:
+                pt = [float(info["rx"]), float(info["ry"])]
+                if kind == "focus":
+                    prof.focus_point = pt
+                    prof.focus_mode = "click"
+                    self._fs_msg = "输入框位置已记录，可以直接测试聚焦。"
+                else:
+                    prof.scroll_point = pt
+                    self._fs_msg = "滚动区域已记录，可以直接测试翻页。"
+                self.fs_store.save()
+        self._refresh_scroll_page()
+
+    def _on_fs_record_shortcut(self, _btn, cls: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        recorder = Gtk.Dialog(title=f"设置 {prof.name or cls} 的聚焦快捷键",
+                              transient_for=self.win, modal=True)
+        recorder.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL)
+        recorder.set_default_size(360, 110)
+        lbl = Gtk.Label(label="按下该 App 用于聚焦输入框的快捷键（按下即捕获）")
+        recorder.get_content_area().add(lbl)
+        recorder.show_all()
+        captured: list[str] = []
+        mods_only = {"Control_L", "Control_R", "Shift_L", "Shift_R",
+                     "Alt_L", "Alt_R", "Super_L", "Super_R", "Meta_L", "Meta_R"}
+
+        def on_key(_widget, event):
+            if event.type == Gdk.EventType.KEY_RELEASE:
+                return False
+            parts = []
+            if event.state & Gdk.ModifierType.CONTROL_MASK:
+                parts.append("ctrl")
+            if event.state & Gdk.ModifierType.SHIFT_MASK:
+                parts.append("shift")
+            if event.state & Gdk.ModifierType.MOD1_MASK:
+                parts.append("alt")
+            if event.state & Gdk.ModifierType.SUPER_MASK:
+                parts.append("super")
+            keyname = Gdk.keyval_name(event.keyval)
+            if keyname and keyname not in mods_only:
+                if len(keyname) == 1:
+                    keyname = keyname.lower()
+                parts.append(keyname)
+                captured.append("+".join(parts))
+                recorder.response(Gtk.ResponseType.CANCEL)
+                return True
+            return False
+
+        recorder.connect("key-press-event", on_key)
+        recorder.run()
+        recorder.destroy()
+        if captured:
+            prof.focus_shortcut = captured[-1]
+            prof.focus_mode = "shortcut"
+            self.fs_store.save()
+            self._fs_msg = f"聚焦快捷键已录入: {prof.focus_shortcut}"
+            self._refresh_scroll_page()
+
+    def _on_fs_test_focus(self, _btn, cls: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        ok = x11_injector.activate_window_by_class(cls)
+        if not ok:
+            self._fs_msg = f"未找到运行中的「{prof.name or cls}」窗口。"
+            self._refresh_scroll_page()
+            return
+        import threading
+        import time as _time
+
+        def _later() -> None:
+            _time.sleep(0.5)
+            if prof.focus_mode == "shortcut" and prof.focus_shortcut:
+                x11_injector.send_keys(prof.focus_shortcut)
+            elif prof.focus_mode == "click" and prof.focus_point:
+                x11_injector.click_window_point(
+                    float(prof.focus_point[0]), float(prof.focus_point[1]))
+
+        threading.Thread(target=_later, daemon=True).start()
+        self._fs_msg = "已切换窗口并发送测试聚焦。"
+        self._refresh_scroll_page()
 
     # ── 页 3: 组合动作 (宏) ──────────────────────────────────────────────
     def _build_macros_page(self) -> Gtk.Widget:
