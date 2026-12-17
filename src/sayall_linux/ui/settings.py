@@ -143,6 +143,9 @@ separator { background-color: #32343b; }
               border-radius: 10px; padding: 8px 10px; box-shadow: none; }
 .fs-app-row:hover { background-color: #2c2f36; }
 .fs-app-row.selected { border: 2px solid #4f8df7; background-color: #272a32; }
+.fs-binding-row { background-color: transparent; background-image: none; border: none;
+                  box-shadow: none; padding: 2px 4px; color: #8b919a; font-size: 9pt; }
+.fs-binding-row:hover { color: #6ea8ff; background-color: transparent; }
 """
 
 
@@ -807,6 +810,7 @@ class SettingsApp:
         btn_add = Gtk.Button(label="＋ 添加 App")
         btn_add.connect("clicked", self._on_fs_add_app)
         left.pack_start(btn_add, False, False, 0)
+        self.fs_left_col = left
         body.pack_start(left, False, False, 0)
 
         # 右列: 选中 App 详情
@@ -827,6 +831,8 @@ class SettingsApp:
         if hasattr(self, "fs_msg_lbl"):
             self.fs_msg_lbl.set_text(self._fs_msg)
 
+        if hasattr(self, "fs_left_col"):
+            self.fs_left_col.set_visible(bool(self.fs_store.apps))
         _clear_box(self.fs_list_box)
         if not self.fs_store.apps:
             hint = Gtk.Label(
@@ -842,6 +848,8 @@ class SettingsApp:
             if cls == self.fs_selected:
                 btn.get_style_context().add_class("selected")
             btn.set_relief(Gtk.ReliefStyle.NONE)
+            hb = Gtk.Box(spacing=8)
+            hb.pack_start(self._fs_icon_widget(cls), False, False, 0)
             bv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             nm = Gtk.Label()
             nm.set_markup(f"<b>{GLib.markup_escape_text(prof.name or cls)}</b>")
@@ -852,7 +860,8 @@ class SettingsApp:
             sub.set_line_wrap(True)
             bv.pack_start(nm, False, False, 0)
             bv.pack_start(sub, False, False, 0)
-            btn.add(bv)
+            hb.pack_start(bv, True, True, 0)
+            btn.add(hb)
             btn.connect("clicked", self._on_fs_select, cls)
             self.fs_list_box.pack_start(btn, False, False, 0)
         self.fs_list_box.show_all()
@@ -863,44 +872,81 @@ class SettingsApp:
         self._fs_msg = ""
         self._refresh_scroll_page()
 
+    def _fs_icon_widget(self, cls: str) -> Gtk.Widget:
+        """App 列表行的小图标 (复用浮层的图标解析, 无图标时显示首字母)。"""
+        area = Gtk.DrawingArea()
+        area.set_size_request(24, 24)
+
+        def on_draw(widget, cr):
+            try:
+                from .overlay import _draw_surface, _fallback_icon_surface
+                surf = _fallback_icon_surface(cls)
+                if surf is not None:
+                    _draw_surface(cr, surf, 0, 0, 22)
+                    return False
+            except Exception:  # noqa: BLE001
+                pass
+            cr.new_sub_path()
+            cr.arc(12, 12, 11, 0, 2 * 3.1415926)
+            cr.set_source_rgb(0.26, 0.29, 0.35)
+            cr.fill()
+            cr.set_source_rgb(0.93, 0.94, 0.95)
+            cr.select_font_face("Sans")
+            cr.set_font_size(12)
+            ch = (cls or "?")[:1].upper()
+            ext = cr.text_extents(ch)
+            cr.move_to(12 - ext.width / 2.0, 12 + ext.height / 2.0 - 1)
+            cr.show_text(ch)
+            return False
+
+        area.connect("draw", on_draw)
+        return area
+
     def _rebuild_fs_detail(self) -> None:
         _clear_box(self.fs_detail_box)
         prof = self.fs_store.apps.get(self.fs_selected) if self.fs_selected else None
         if prof is None:
-            hint = Gtk.Label()
-            hint.set_markup(
-                "<span foreground='#7b818a'>在左侧选择一个 App，或点击「添加 App」开始配置。\n\n"
-                "• 聚焦：按下绑定了「聚焦输入框」系统动作的按键时，自动把光标放到该 App 的输入框；\n"
-                "• 翻页：按下「向上翻页 / 向下翻页」动作时，在该 App 的内容区域滚动一页，不移动键盘焦点。\n"
-                "这两项只要该 App 在前台就能用，与「打开应用」按键无关，也不会改变按键绑定。</span>")
-            hint.set_xalign(0.0)
-            hint.set_line_wrap(True)
-            hint.set_max_width_chars(70)
-            self.fs_detail_box.pack_start(hint, False, False, 0)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            box.set_valign(Gtk.Align.CENTER)
+            box.set_halign(Gtk.Align.CENTER)
+            box.set_vexpand(True)
+            t = Gtk.Label()
+            t.set_markup("<span foreground='#b7bdc6'>按 App 单独设置输入框聚焦与翻页滚动，App 在前台即可用。</span>")
+            t.set_line_wrap(True)
+            b_add = Gtk.Button(label="＋ 添加 App")
+            b_add.get_style_context().add_class("accent")
+            b_add.set_halign(Gtk.Align.CENTER)
+            b_add.connect("clicked", self._on_fs_add_app)
+            box.pack_start(t, False, False, 0)
+            box.pack_start(b_add, False, False, 0)
+            self.fs_detail_box.pack_start(box, True, True, 0)
             self.fs_detail_box.show_all()
             return
 
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         card.get_style_context().add_class("card")
+        head = Gtk.Box(spacing=8)
+        head.pack_start(self._fs_icon_widget(prof.cls), False, False, 0)
         title = Gtk.Label()
         title.set_markup(
             f"{GLib.markup_escape_text(prof.name or prof.cls)}  "
             f"<span foreground='#7b818a'>{GLib.markup_escape_text(prof.cls)}</span>")
         title.get_style_context().add_class("card-title")
         title.set_xalign(0.0)
-        card.pack_start(title, False, False, 0)
+        head.pack_start(title, False, False, 0)
+        head.pack_start(Gtk.Box(), True, True, 0)
         status = Gtk.Label(label=prof.status_line())
         status.get_style_context().add_class("hint")
-        status.set_xalign(0.0)
-        card.pack_start(status, False, False, 0)
+        head.pack_end(status, False, False, 0)
+        card.pack_start(head, False, False, 0)
 
-        # ── 聚焦方式 ──────────────────────────────────────────────────
+        # ── 聚焦方式 (主选项只出现「只打开 App」「打开后自动聚焦」) ────
         sec1 = Gtk.Label()
         sec1.set_markup("<b>聚焦方式</b>")
         sec1.set_xalign(0.0)
         card.pack_start(sec1, False, False, 2)
         opt_row = Gtk.Box(spacing=8)
-        for mode, label in FOCUS_MODE_LABELS.items():
+        for mode, label in (("open_only", "只打开 App"), ("click", "打开后自动聚焦")):
             b = Gtk.Button(label=label)
             b.get_style_context().add_class("pill")
             if prof.focus_mode == mode:
@@ -911,16 +957,18 @@ class SettingsApp:
 
         if prof.focus_mode == "click":
             if prof.focus_point:
-                txt = "输入框位置：已记录 (%.0f%%, %.0f%%)" % (
+                txt = "聚焦已记录的输入框 (%.0f%%, %.0f%%)" % (
                     prof.focus_point[0] * 100, prof.focus_point[1] * 100)
             else:
-                txt = "输入框位置：尚未学习（待学习或验证）"
+                txt = "还没有记录输入框 — 学习只需要把鼠标移到目标 App 的输入框上（无需点击），倒计时结束后自动记录"
             st = Gtk.Label(label=txt)
             st.get_style_context().add_class("hint")
             st.set_xalign(0.0)
+            st.set_line_wrap(True)
             card.pack_start(st, False, False, 0)
             brow = Gtk.Box(spacing=8)
-            b_learn = Gtk.Button(label="学习输入框位置")
+            b_learn = Gtk.Button(label="学习输入框位置" if not prof.focus_point else "重新学习输入框位置")
+            b_learn.get_style_context().add_class("accent")
             b_learn.connect("clicked", self._on_fs_learn_focus, prof.cls)
             brow.pack_start(b_learn, False, False, 0)
             b_test = Gtk.Button(label="测试聚焦")
@@ -936,24 +984,26 @@ class SettingsApp:
             hint.set_line_wrap(True)
             card.pack_start(hint, False, False, 0)
         elif prof.focus_mode == "shortcut":
-            st = Gtk.Label(
-                label=("聚焦快捷键：" + prof.focus_shortcut) if prof.focus_shortcut
-                else "聚焦快捷键：尚未录入")
+            stxt = ("聚焦快捷键：" + prof.focus_shortcut) if prof.focus_shortcut else "聚焦快捷键：尚未录入"
+            st = Gtk.Label(label="当前使用 App 快捷键聚焦 · " + stxt)
             st.get_style_context().add_class("hint")
             st.set_xalign(0.0)
             card.pack_start(st, False, False, 0)
             brow = Gtk.Box(spacing=8)
-            b_rec = Gtk.Button(label="录入聚焦快捷键")
+            b_rec = Gtk.Button(label="录入聚焦快捷键" if not prof.focus_shortcut else "重新录入聚焦快捷键")
+            b_rec.get_style_context().add_class("accent")
             b_rec.connect("clicked", self._on_fs_record_shortcut, prof.cls)
             brow.pack_start(b_rec, False, False, 0)
             b_test = Gtk.Button(label="测试聚焦")
             b_test.connect("clicked", self._on_fs_test_focus, prof.cls)
             brow.pack_start(b_test, False, False, 0)
+            b_back = Gtk.Button(label="改回打开后自动聚焦")
+            b_back.connect("clicked", self._on_fs_focus_mode, prof.cls, "click")
+            brow.pack_start(b_back, False, False, 0)
             card.pack_start(brow, False, False, 0)
             hint = Gtk.Label()
             hint.set_markup(
-                "<span foreground='#7b818a'>这个 App 有自带的聚焦快捷键？录入后，"
-                "执行「聚焦输入框」时会先激活该 App 再发送这个快捷键。</span>")
+                "<span foreground='#7b818a'>执行「聚焦输入框」时会先激活该 App 再发送这个快捷键。</span>")
             hint.set_xalign(0.0)
             hint.set_line_wrap(True)
             card.pack_start(hint, False, False, 0)
@@ -963,6 +1013,16 @@ class SettingsApp:
             hint.set_xalign(0.0)
             hint.set_line_wrap(True)
             card.pack_start(hint, False, False, 0)
+
+        if prof.focus_mode != "shortcut":
+            fb = Gtk.Box(spacing=8)
+            fbl = Gtk.Label(label="这个 App 有自带的聚焦快捷键？也可以用它代替学习。")
+            fbl.get_style_context().add_class("hint")
+            fb.pack_start(fbl, False, False, 0)
+            b_fb = Gtk.Button(label="改用 App 快捷键聚焦")
+            b_fb.connect("clicked", self._on_fs_focus_mode, prof.cls, "shortcut")
+            fb.pack_start(b_fb, False, False, 0)
+            card.pack_start(fb, False, False, 2)
 
         sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         card.pack_start(sep, False, False, 4)
@@ -982,18 +1042,26 @@ class SettingsApp:
             srow.pack_start(b, False, False, 0)
         card.pack_start(srow, False, False, 0)
         if prof.scroll_point:
-            stxt = "滚动区域：已学习 (%.0f%%, %.0f%%)" % (
+            stxt = "滚动区域：已学习 (%.0f%%, %.0f%%) · App 在前台即可使用" % (
                 prof.scroll_point[0] * 100, prof.scroll_point[1] * 100)
         else:
-            stxt = "滚动区域：内置预设（窗口中心）"
+            stxt = "滚动区域：内置预设（窗口中心）· App 在前台即可使用"
         sl = Gtk.Label(label=stxt)
         sl.get_style_context().add_class("hint")
         sl.set_xalign(0.0)
+        sl.set_line_wrap(True)
         card.pack_start(sl, False, False, 0)
         srow2 = Gtk.Box(spacing=8)
         b_learn_s = Gtk.Button(label="学习滚动区域")
+        b_learn_s.get_style_context().add_class("accent")
         b_learn_s.connect("clicked", self._on_fs_learn_scroll, prof.cls)
         srow2.pack_start(b_learn_s, False, False, 0)
+        b_up = Gtk.Button(label="测试向上翻页")
+        b_up.connect("clicked", self._on_fs_test_scroll, prof.cls, "up")
+        srow2.pack_start(b_up, False, False, 0)
+        b_down = Gtk.Button(label="测试向下翻页")
+        b_down.connect("clicked", self._on_fs_test_scroll, prof.cls, "down")
+        srow2.pack_start(b_down, False, False, 0)
         b_reset_s = Gtk.Button(label="恢复预置")
         b_reset_s.set_sensitive(bool(prof.scroll_point))
         b_reset_s.connect("clicked", self._on_fs_reset_scroll, prof.cls)
@@ -1001,8 +1069,9 @@ class SettingsApp:
         card.pack_start(srow2, False, False, 0)
         shint = Gtk.Label()
         shint.set_markup(
-            "<span foreground='#7b818a'>滚轮翻页：执行「向上/向下翻页」时把指针移到滚动区域发送滚轮"
-            "（不移动键盘焦点，完成后恢复指针）；键盘翻页：直接发送 PageUp/PageDown。"
+            "<span foreground='#7b818a'>翻页动作（向上/向下翻页 0.9 屏、向上/向下翻半页 0.5 屏、"
+            "向上/向下滚动 3 行、跳到顶部/底部）按当前前台 App 的滚动区域执行：滚轮路径不移动键盘焦点，"
+            "完成后恢复指针；按住可连发（滚动/整页/半页），跳到顶部/底部不连发。"
             "学习滚动区域：把鼠标移到该 App 的内容区，倒计时结束自动记录。</span>")
         shint.set_xalign(0.0)
         shint.set_line_wrap(True)
@@ -1011,18 +1080,22 @@ class SettingsApp:
         sep2 = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         card.pack_start(sep2, False, False, 4)
 
-        # ── 哪些按键会打开它 ─────────────────────────────────────────
+        # ── 哪些按键会打开它 (只读, 点击跳到按键页定位) ──────────────
         bindings = self._find_app_bindings(prof.cls)
         sec3 = Gtk.Label()
         sec3.set_markup("<b>哪些按键会打开它</b>")
         sec3.set_xalign(0.0)
         card.pack_start(sec3, False, False, 2)
         if bindings:
-            for text in bindings:
-                bl = Gtk.Label(label="• " + text)
-                bl.get_style_context().add_class("hint")
-                bl.set_xalign(0.0)
-                card.pack_start(bl, False, False, 0)
+            for b in bindings:
+                rb = Gtk.Button()
+                rb.get_style_context().add_class("fs-binding-row")
+                rb.set_relief(Gtk.ReliefStyle.NONE)
+                lbl = Gtk.Label(label="• " + b["text"])
+                lbl.set_xalign(0.0)
+                rb.add(lbl)
+                rb.connect("clicked", self._on_fs_jump_binding, b["profile"], b["logical"])
+                card.pack_start(rb, False, False, 0)
         else:
             bl = Gtk.Label(
                 label="还没有按键会打开这个 App，可在按键映射页的「切换 / 打开应用窗口」里选择它。")
@@ -1052,9 +1125,9 @@ class SettingsApp:
         self.fs_detail_box.pack_start(card, False, False, 0)
         self.fs_detail_box.show_all()
 
-    def _find_app_bindings(self, cls: str) -> list[str]:
+    def _find_app_bindings(self, cls: str) -> list[dict]:
         target = cls.strip().lower()
-        out: list[str] = []
+        out: list[dict] = []
 
         def matches(act: Action | None) -> bool:
             return (act is not None and act.kind == "app"
@@ -1062,16 +1135,30 @@ class SettingsApp:
 
         for logical, gestures in self.store.global_keys.items():
             for gesture, act in gestures.items():
-                if matches(act):
-                    out.append(f"全局按键 · {KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)}")
+                if matches(act) and gesture in ("single", "double", "long"):
+                    out.append({
+                        "text": f"全局按键 · {KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)} → 打开应用",
+                        "profile": None, "logical": logical,
+                    })
         for pname, profile in self.store.profiles.items():
             for logical, gestures in profile.keys.items():
                 if logical in GLOBAL_KEYS:
                     continue
                 for gesture, act in gestures.items():
+                    if gesture not in ("single", "double", "long"):
+                        continue
                     if matches(act):
-                        out.append(f"方案 {pname} · {KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)}")
+                        out.append({
+                            "text": f"方案 {pname} · {KEY_LABELS.get(logical, logical)} · {GESTURE_LABELS.get(gesture, gesture)} → 打开应用",
+                            "profile": pname, "logical": logical,
+                        })
         return out
+
+    def _on_fs_jump_binding(self, _btn, profile: str | None, logical: str) -> None:
+        if profile and profile in self.store.profiles:
+            self.current_profile = profile
+        self._switch_page("keys")
+        self._select_key(logical)
 
     def _on_fs_focus_mode(self, _btn, cls: str, mode: str) -> None:
         prof = self.fs_store.apps.get(cls)
@@ -1100,13 +1187,17 @@ class SettingsApp:
         self._refresh_scroll_page()
 
     def _on_fs_add_app(self, _btn) -> None:
-        from ..mapping.engine import APP_LABELS
+        from ..mapping.engine import APP_LABELS, _SWITCHER_EXCLUDED
         windows = x11_injector.list_running_windows(include_icons=False)
         seen: set[str] = set()
         options: list[tuple[str, str]] = []
         for w in windows:
             cls = str(w.get("cls", ""))
-            if not cls or cls in seen or cls == "sayall-linux":
+            if not cls or cls in seen or cls in _SWITCHER_EXCLUDED:
+                continue
+            if (cls.startswith("sogoupinyin") or cls.startswith("ibus")
+                    or cls.startswith("gsd-") or cls.startswith("xdg-desktop-portal")
+                    or cls.startswith("webkit")):
                 continue
             seen.add(cls)
             options.append((cls, APP_LABELS.get(cls, cls)))
@@ -1142,12 +1233,14 @@ class SettingsApp:
                     if c == cls:
                         friendly = label
                         break
+                existed = cls in self.fs_store.apps
                 prof = self.fs_store.add(cls, name=friendly)
                 if not prof.name or prof.name == cls:
                     prof.name = friendly
                 self.fs_store.save()
                 self.fs_selected = cls
-                self._fs_msg = f"已添加「{prof.name}」"
+                self._fs_msg = (f"「{prof.name}」已存在，已选中" if existed
+                                else f"已添加「{prof.name}」")
                 self._refresh_scroll_page()
         dialog.destroy()
 
@@ -1163,7 +1256,7 @@ class SettingsApp:
             transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.YES_NO,
             text=f"删除「{prof.name or cls}」的设置？")
-        dialog.format_secondary_text("只会删除 SayAll-Linux 里针对这个 App 的聚焦与翻页设置，不会卸载或改动 App 本身。")
+        dialog.format_secondary_text("只会删除 SayAll-Linux 里针对这个 App 的设置（输入框学习记录、聚焦快捷键、滚动区域），不会卸载或改动 App 本身。")
         if dialog.run() == Gtk.ResponseType.YES:
             self.fs_store.remove(cls)
             self.fs_store.save()
@@ -1297,6 +1390,34 @@ class SettingsApp:
             self.fs_store.save()
             self._fs_msg = f"聚焦快捷键已录入: {prof.focus_shortcut}"
             self._refresh_scroll_page()
+
+    def _on_fs_test_scroll(self, _btn, cls: str, direction: str) -> None:
+        prof = self.fs_store.apps.get(cls)
+        if prof is None:
+            return
+        ok = x11_injector.activate_window_by_class(cls)
+        if not ok:
+            self._fs_msg = f"未找到运行中的「{prof.name or cls}」窗口。"
+            self._refresh_scroll_page()
+            return
+        import threading
+        import time as _time
+        rx, ry = (float(prof.scroll_point[0]), float(prof.scroll_point[1])) if prof.scroll_point else (0.5, 0.5)
+        mode = prof.scroll_mode
+
+        def _later() -> None:
+            _time.sleep(0.5)
+            if mode == "keyboard":
+                x11_injector.send_keys("Prior" if direction == "up" else "Next")
+            else:
+                info = x11_injector.active_window_info()
+                h = int(info.get("h", 800)) if info else 800
+                ticks = max(4, min(40, int(round(h * 0.9 / 60.0))))
+                x11_injector.wheel_scroll_at(rx, ry, ticks, direction == "down")
+
+        threading.Thread(target=_later, daemon=True).start()
+        self._fs_msg = f"已切换窗口并发送测试翻页（{'向上' if direction == 'up' else '向下'}）。"
+        self._refresh_scroll_page()
 
     def _on_fs_test_focus(self, _btn, cls: str) -> None:
         prof = self.fs_store.apps.get(cls)

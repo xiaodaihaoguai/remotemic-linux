@@ -86,6 +86,14 @@ _SWITCHER_EXCLUDED = {
 # 常用语五向槽位对应的逻辑键
 WHEEL_SLOTS = ("up", "down", "left", "right", "ok")
 
+# 可按住连发的滚动/翻页动作 (对标 SayAll: 滚动、整页、半页可连发; 跳到顶/底不可连发)
+REPEATABLE_SCROLL_SYSTEM = {
+    "scroll_up", "scroll_down", "page_up", "page_down",
+    "page_up_half", "page_down_half",
+}
+# 滚轮每格约滚动像素 (Linux/X11 常见值, 用于把目标位移换算为滚轮格数)
+PX_PER_WHEEL_TICK = 60.0
+
 
 class MappingEngine:
     def __init__(self) -> None:
@@ -141,6 +149,13 @@ class MappingEngine:
             return
         wm_class = self.active_window or x11_injector.active_window_class()
         action = self.store.resolve_action(wm_class, logical, mapped)
+        repeat_gesture = gesture in ("long_press_start", "long_press_repeat")
+        if (action is None or action.kind == "disabled") and repeat_gesture:
+            # 按住连发: 未显式配置长按动作时, 若单击动作是可连发的滚动/翻页动作则重复执行
+            single_act = self.store.resolve_action(wm_class, logical, "single")
+            if (single_act is not None and single_act.kind == "system"
+                    and single_act.value in REPEATABLE_SCROLL_SYSTEM):
+                action = single_act
         if action is None or action.kind == "disabled":
             log.debug("无映射: %s/%s (窗口 %s)", logical, mapped, wm_class or "?")
             return
@@ -280,15 +295,25 @@ class MappingEngine:
             log.info("聚焦输入框: %s 尚未学习输入框位置/未录入快捷键",
                      prof.name or prof.cls)
 
-    async def scroll_page(self, direction: str) -> None:
-        """系统动作「向上/向下翻页」: 按当前前台 App 的翻页方式滚动内容区。"""
+    async def scroll_page(self, direction: str, kind: str = "page") -> None:
+        """系统动作「滚动/翻页/翻半页/跳到顶底」: 按当前前台 App 的翻页配置滚动内容区。
+
+        kind: scroll(3行) | page(可视区×0.9) | half(可视区×0.5) | top | bottom
+        滚轮路径在记录的滚动区域或内置预设(窗口中心)发送滚轮, 不移动键盘焦点,
+        完成后恢复指针位置。
+        """
         wm = self.active_window or x11_injector.active_window_class()
         prof = self.focus_scroll.get(wm)
         mode = prof.scroll_mode if prof else "wheel"
         if mode == "keyboard":
-            await asyncio.to_thread(
-                x11_injector.send_keys, "Prior" if direction == "up" else "Next")
-            log.info("翻页滚动 %s: 键盘 PageUp/PageDown (%s)", direction, wm or "?")
+            if kind == "top":
+                await asyncio.to_thread(x11_injector.send_keys, "ctrl+Home")
+            elif kind == "bottom":
+                await asyncio.to_thread(x11_injector.send_keys, "ctrl+End")
+            else:
+                await asyncio.to_thread(
+                    x11_injector.send_keys, "Prior" if direction == "up" else "Next")
+            log.info("翻页滚动 %s/%s: 键盘 (%s)", kind, direction, wm or "?")
             return
         info = await asyncio.to_thread(x11_injector.active_window_info)
         if info is None:
@@ -299,11 +324,23 @@ class MappingEngine:
         if prof and prof.scroll_point:
             rx, ry = float(prof.scroll_point[0]), float(prof.scroll_point[1])
         h = max(200, int(info.get("h", 800)))
-        ticks = max(4, min(30, int(h * 0.85 / 60)))
+        if kind == "scroll":
+            ticks = 1
+        elif kind == "half":
+            ticks = max(2, int(round(h * 0.5 / PX_PER_WHEEL_TICK)))
+        elif kind == "top":
+            ticks = 150
+            direction = "up"
+        elif kind == "bottom":
+            ticks = 150
+            direction = "down"
+        else:  # page
+            ticks = max(4, min(40, int(round(h * 0.9 / PX_PER_WHEEL_TICK))))
+        ticks = max(1, min(200, ticks))
         ok = await asyncio.to_thread(
             x11_injector.wheel_scroll_at, rx, ry, ticks, direction == "down")
-        log.info("翻页滚动 %s: 滚轮 ticks=%d @(%.2f,%.2f) %s (%s)",
-                 direction, ticks, rx, ry, "成功" if ok else "失败", wm or "?")
+        log.info("翻页滚动 %s/%s: 滚轮 ticks=%d @(%.2f,%.2f) %s (%s)",
+                 kind, direction, ticks, rx, ry, "成功" if ok else "失败", wm or "?")
 
     # ── 鼠标模式 ─────────────────────────────────────────────────────────
     async def toggle_mouse_mode(self) -> None:

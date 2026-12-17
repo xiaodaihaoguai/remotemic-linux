@@ -29,8 +29,10 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "mute": ("系统静音", "XF86AudioMute"),
     "page_up": ("向上翻页", "Prior"),
     "page_down": ("向下翻页", "Next"),
-    "scroll_up": ("向上滚动", "__scroll_up__"),
-    "scroll_down": ("向下滚动", "__scroll_down__"),
+    "page_up_half": ("向上翻半页", "Prior"),
+    "page_down_half": ("向下翻半页", "Next"),
+    "scroll_up": ("向上滚动 (3 行)", "__scroll_up__"),
+    "scroll_down": ("向下滚动 (3 行)", "__scroll_down__"),
     "scroll_top": ("跳到顶部", "Home"),
     "scroll_bottom": ("跳到底部", "End"),
     "tab_prev": ("上一个标签页", "ctrl+shift+Tab"),
@@ -202,10 +204,24 @@ class ActionExecutor:
             log.warning("未知动作类型: %s", kind)
 
     async def _system(self, action_id: str) -> None:
-        if action_id == "scroll_up":
-            await asyncio.to_thread(x11_injector.mouse_scroll, 5)
-        elif action_id == "scroll_down":
-            await asyncio.to_thread(x11_injector.mouse_scroll, 5, down=True)
+        if action_id in ("scroll_up", "scroll_down"):
+            cb = self.callbacks.get("scroll_page")
+            if cb:
+                await cb("up" if action_id == "scroll_up" else "down", "scroll")
+            else:
+                await asyncio.to_thread(x11_injector.mouse_scroll, 1, action_id == "scroll_down")
+        elif action_id in ("page_up_half", "page_down_half"):
+            cb = self.callbacks.get("scroll_page")
+            if cb:
+                await cb("up" if action_id == "page_up_half" else "down", "half")
+        elif action_id in ("scroll_top", "scroll_bottom"):
+            cb = self.callbacks.get("scroll_page")
+            if cb:
+                await cb("up" if action_id == "scroll_top" else "down",
+                         "top" if action_id == "scroll_top" else "bottom")
+            else:
+                await asyncio.to_thread(x11_injector.send_keys,
+                                        "ctrl+Home" if action_id == "scroll_top" else "ctrl+End")
         elif action_id == "phrases_wheel":
             cb = self.callbacks.get("open_phrases_wheel")
             if cb:
@@ -221,7 +237,7 @@ class ActionExecutor:
         elif action_id in ("page_up", "page_down"):
             cb = self.callbacks.get("scroll_page")
             if cb:
-                await cb("up" if action_id == "page_up" else "down")
+                await cb("up" if action_id == "page_up" else "down", "page")
             else:
                 _, keys = SYSTEM_ACTIONS[action_id]
                 await asyncio.to_thread(x11_injector.send_keys, keys)

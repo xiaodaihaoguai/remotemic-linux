@@ -48,15 +48,15 @@ class AppFocusScrollProfile:
     # ── 状态摘要 (SayAll: 「聚焦：… · 翻页：…」) ─────────────────────────
     def focus_summary(self) -> str:
         if self.focus_mode == "open_only":
-            return "只打开"
+            return "只打开 App"
         if self.focus_mode == "shortcut":
-            return f"快捷键 {self.focus_shortcut}" if self.focus_shortcut else "快捷键待录入"
+            return "使用 App 快捷键聚焦"
         # click
-        return "已记录输入框" if self.focus_point else "待学习"
+        return "聚焦已记录的输入框" if self.focus_point else "需学习"
 
     def scroll_summary(self) -> str:
         if self.scroll_mode == "keyboard":
-            return "键盘翻页"
+            return "内置预设（键盘翻页）"
         return "已学习" if self.scroll_point else "内置预设"
 
     def status_line(self) -> str:
