@@ -1,4 +1,4 @@
-"""STT 路由 — 双后端自动切换。
+"""STT 路由 — 双后端自动切换 + 运行期热重载。
 
 策略 (用户选定: 双后端都接好, 自动切换):
   - backend=doubao 且已配置 Key -> 豆包流式 ASR 2.0 (主)
@@ -21,20 +21,26 @@ URL_FALLBACK = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
 
 class STTRouter:
     def __init__(self, config: AppConfig) -> None:
+        self._sensevoice_instance: SenseVoiceBackend | None = None
+        self.reload(config)
+
+    def reload(self, config: AppConfig) -> None:
         stt = config.stt
         doubao_cfg = stt.get("doubao", {})
         self.auto_fallback = bool(stt.get("auto_fallback", True))
         self.preferred = str(stt.get("backend", "sensevoice")).lower()
         self.doubao = DoubaoStreamingBackend(
-            api_key=doubao_cfg.get("api_key", ""),
-            access_key=doubao_cfg.get("access_key", ""),
-            resource_id=doubao_cfg.get("resource_id", ""),
-            app_id=doubao_cfg.get("app_id", ""),
-            model=doubao_cfg.get("model", "bigmodel"),
-            url=doubao_cfg.get("url", URL_FALLBACK),
+            api_key=str(doubao_cfg.get("api_key", "") or ""),
+            access_key=str(doubao_cfg.get("access_key", "") or ""),
+            resource_id=str(doubao_cfg.get("resource_id", "") or ""),
+            app_id=str(doubao_cfg.get("app_id", "") or ""),
+            model=str(doubao_cfg.get("model", "bigmodel") or "bigmodel"),
+            url=str(doubao_cfg.get("url", URL_FALLBACK) or URL_FALLBACK),
         )
-        self.sensevoice = SenseVoiceBackend(
-            model_dir=stt.get("sensevoice", {}).get("model_dir"))
+        model_dir = stt.get("sensevoice", {}).get("model_dir")
+        if self._sensevoice_instance is None:
+            self._sensevoice_instance = SenseVoiceBackend(model_dir=model_dir)
+        self.sensevoice = self._sensevoice_instance
 
     def _use_doubao(self) -> bool:
         if self.preferred == "doubao":
@@ -43,22 +49,23 @@ class STTRouter:
             return False
         return self.doubao.configured
 
+    @property
+    def effective_backend_name(self) -> str:
+        return "doubao" if self._use_doubao() else "sensevoice"
+
     async def transcribe(self, pcm: bytes) -> STTResult:
         if self._use_doubao():
             result = await self.doubao.transcribe(pcm)
-            if result.text or not self.auto_fallback:
+            if (result.text and not result.meta.get("error")) or not self.auto_fallback:
                 return result
-            log.info("豆包结果为空, 降级到本地 SenseVoice")
-        result = await self.sensevoice.transcribe(pcm)
-        return result
+            log.info("豆包转写失败 (%s), 自动降级到本地 SenseVoice", result.meta.get("error", "空结果"))
+        return await self.sensevoice.transcribe(pcm)
 
     async def stream_transcribe(self, pcm_chunks):
-        """流式 (豆包) / 聚合后本地 (SenseVoice)。"""
         if self._use_doubao():
             async for r in self.doubao.stream_transcribe(pcm_chunks):
                 yield r
             return
-        # SenseVoice: 聚合
         buf = bytearray()
         async for chunk in pcm_chunks:
             buf.extend(chunk)

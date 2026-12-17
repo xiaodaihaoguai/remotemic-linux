@@ -27,6 +27,7 @@ GestureEvent = Callable[[str, str], Awaitable[None]]
 """逻辑键事件回调: (logical_key, gesture)
 gesture ∈ {"press"(单击确认), "double", "long_press_start", "long_press_repeat", "release"}
 """
+ShouldDelayFn = Callable[[str], bool]
 
 
 @dataclass
@@ -48,9 +49,11 @@ class HIDListener:
     """异步 evdev 监听: 自动发现/重发现设备, 输出归一化逻辑键 + 手势。"""
 
     def __init__(self, config: GestureConfig,
-                 on_gesture: Optional[GestureEvent] = None) -> None:
+                 on_gesture: Optional[GestureEvent] = None,
+                 should_delay_single: Optional[ShouldDelayFn] = None) -> None:
         self.config = config
         self._on_gesture = on_gesture
+        self._should_delay_single = should_delay_single
         self._task: Optional[asyncio.Task] = None
         self._key_to_logical: dict[int, str] = {}
         self._states: dict[str, int] = {}
@@ -60,6 +63,7 @@ class HIDListener:
         self._long_fired: set[str] = set()
         self._single_tasks: dict[str, asyncio.Task] = {}
         self._stop = asyncio.Event()
+        self.connected: bool = False
 
     @property
     def listening(self) -> bool:
@@ -74,12 +78,20 @@ class HIDListener:
                 await asyncio.sleep(2.0)
                 continue
             log.info("监听 HID 设备 %s (%s)", dev.path, dev.name)
+            self.connected = True
             self._build_map(dev)
             try:
                 await self._read_loop(dev)
             except OSError as exc:
                 log.info("evdev 设备移除 (遥控器重连/休眠): %s", exc)
+                self.connected = False
                 await asyncio.sleep(1.0)
+            finally:
+                self.connected = False
+                try:
+                    dev.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     async def stop(self) -> None:
         self._stop.set()
@@ -174,11 +186,20 @@ class HIDListener:
                 self._states[logical] = _IDLE
                 await self._on_gesture(logical, "double")
             else:
-                # 第一击松开 -> 等双击窗口
-                self._states[logical] = _WAITING_DOUBLE
-                self._released_at[logical] = now
-                self._single_tasks[logical] = asyncio.create_task(
-                    self._single_timer(logical, now))
+                # 第一击松开: 若未配置双击动作则零延迟立即触发单击
+                delay_single = (
+                    self._should_delay_single(logical)
+                    if self._should_delay_single is not None
+                    else True
+                )
+                if not delay_single:
+                    self._states[logical] = _IDLE
+                    await self._on_gesture(logical, "press")
+                else:
+                    self._states[logical] = _WAITING_DOUBLE
+                    self._released_at[logical] = now
+                    self._single_tasks[logical] = asyncio.create_task(
+                        self._single_timer(logical, now))
 
     async def _long_press_timer(self, logical: str, pressed_at: float) -> None:
         """按住超过阈值 -> long_press_start, 之后按周期连发 (供快速连删等)。"""

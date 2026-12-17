@@ -35,25 +35,33 @@ class DoubaoStreamingBackend(STTBackend):
     def __init__(self, api_key: str, access_key: str, resource_id: str,
                  app_id: str = "", model: str = "bigmodel",
                  url: str = URL) -> None:
-        self.api_key = api_key
-        self.access_key = access_key
-        self.resource_id = resource_id
-        self.app_id = app_id
+        self.api_key = api_key.strip()
+        self.access_key = access_key.strip()
+        self.resource_id = resource_id.strip()
+        self.app_id = app_id.strip()
         self.model = model
         self.url = url
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key and self.access_key and self.resource_id)
+        # 兼容新版控制台单 X-Api-Key 与传统 AppID+AccessKey 两种鉴权
+        if self.api_key and self.resource_id:
+            return True
+        return bool(self.app_id and self.access_key and self.resource_id)
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "X-Api-App-Key": self.app_id or "",
-            "X-Api-Access-Key": self.access_key,
+        h = {
             "X-Api-Resource-Id": self.resource_id,
             "X-Api-Request-Id": str(uuid.uuid4()),
             "X-Api-Connect-Id": str(uuid.uuid4()),
         }
+        if self.api_key:
+            h["X-Api-Key"] = self.api_key
+        if self.app_id:
+            h["X-Api-App-Key"] = self.app_id
+        if self.access_key:
+            h["X-Api-Access-Key"] = self.access_key
+        return h
 
     def _full_request(self) -> bytes:
         body = {

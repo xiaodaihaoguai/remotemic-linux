@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sayall-linux"
-version = "0.1.0"
+version = "2.0.0"
 description = "小米蓝牙语音遥控器 2 Pro (RC003) 的 Ubuntu 一体化语音桥接守护进程 — 对标无线麦 SayAll.app 全功能"
 requires-python = ">=3.10"
 dependencies = [

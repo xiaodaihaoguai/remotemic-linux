@@ -50,16 +50,19 @@ class VoiceResult:
 
 
 OnSessionDone = Callable[[VoiceResult], Awaitable[None]]
+OnPCM = Callable[[bytes], Awaitable[None]]
 
 
 class ATVVSession:
     """绑定一个 BLEManager, 处理 control/audio 流, 产出完整会话。"""
 
     def __init__(self, ble: BLEManager, config: VoiceConfig,
-                 on_session: Optional[OnSessionDone] = None) -> None:
+                 on_session: Optional[OnSessionDone] = None,
+                 on_pcm: Optional[OnPCM] = None) -> None:
         self.ble = ble
         self.config = config
         self._on_session = on_session
+        self._on_pcm = on_pcm
 
         self._streaming = False
         self._session_id = 0
@@ -115,6 +118,10 @@ class ATVVSession:
             samples = np.array(self._decoder._samples[-240:], dtype=np.int16)
             if float(np.sqrt(np.mean(samples.astype(np.float64) ** 2))) > self.config.silence_rms:
                 self._last_voice_time = now
+            # 流式回调: 每帧解码出的 PCM (已应用增益) 交给实时转写
+            if self._on_pcm:
+                chunk = apply_gain_db(samples, self.config.gain_db)
+                await self._on_pcm(chunk.tobytes())
 
     # ── 会话控制 ─────────────────────────────────────────────────────────
     async def _start(self, pkt: bytes) -> None:

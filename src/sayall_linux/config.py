@@ -1,7 +1,8 @@
-"""配置加载与校验 — config.example.yaml -> ~/.config/sayall-linux/config.yaml。"""
+"""配置加载、保存与热重载 — config.example.yaml -> ~/.config/sayall-linux/config.yaml。"""
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,12 @@ EXAMPLE_PATH = Path(__file__).resolve().parents[2] / "config.example.yaml"
 @dataclass
 class AppConfig:
     raw: dict[str, Any] = field(default_factory=dict)
+    path: Path = CONFIG_PATH
 
     # device
     @property
     def address(self) -> str:
-        return str(self.raw.get("device", {}).get("address", ""))
+        return str(self.raw.get("device", {}).get("address", "C0:5D:39:F9:F3:26"))
 
     @property
     def accepted_models(self) -> tuple[str, ...]:
@@ -45,10 +47,18 @@ class AppConfig:
     def voice(self) -> dict[str, Any]:
         return dict(self.raw.get("voice", {}))
 
+    @property
+    def gain_db(self) -> float:
+        return float(self.raw.get("voice", {}).get("gain_db", -6.0))
+
     # stt
     @property
     def stt_backend(self) -> str:
         return str(self.raw.get("stt", {}).get("backend", "sensevoice"))
+
+    @property
+    def stt_auto_fallback(self) -> bool:
+        return bool(self.raw.get("stt", {}).get("auto_fallback", True))
 
     @property
     def stt(self) -> dict[str, Any]:
@@ -64,17 +74,33 @@ class AppConfig:
     def mapping(self) -> dict[str, Any]:
         return dict(self.raw.get("mapping", {}))
 
+    # history
+    @property
+    def history(self) -> dict[str, Any]:
+        return dict(self.raw.get("history", {}))
+
 
 def load_config(path: Path | None = None) -> AppConfig:
     """加载配置; 不存在则从示例生成。"""
     target = Path(path) if path else CONFIG_PATH
     if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
         if EXAMPLE_PATH.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(EXAMPLE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
-            log.info("首次运行: 已生成配置 %s (请按需修改)", target)
+            log.info("首次运行: 已生成配置 %s", target)
         else:
-            log.warning("未找到示例配置, 使用空配置")
-            return AppConfig({})
-    raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
-    return AppConfig(raw)
+            return AppConfig({}, path=target)
+    try:
+        raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        log.warning("读取配置失败, 使用默认值: %s", exc)
+        raw = {}
+    return AppConfig(raw, path=target)
+
+
+def save_config(raw: dict[str, Any], path: Path = CONFIG_PATH) -> None:
+    """原子写入 config.yaml。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    os.replace(tmp, path)

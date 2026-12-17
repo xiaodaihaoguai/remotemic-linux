@@ -5,8 +5,10 @@
 """
 from __future__ import annotations
 
+import gc
 import logging
 import tarfile
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -27,9 +29,38 @@ _MODEL_DIRNAME = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 class SenseVoiceBackend(STTBackend):
     name = "sensevoice"
 
-    def __init__(self, model_dir: str | None = None) -> None:
+    def __init__(self, model_dir: str | None = None,
+                 idle_unload_seconds: float = 180.0) -> None:
         self.model_dir = Path(model_dir or "~/.local/share/sayall-linux/models").expanduser()
         self._recognizer = None
+        self._idle_unload_seconds = idle_unload_seconds
+        self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+
+    def _schedule_unload_locked(self) -> None:
+        """空闲 N 秒后卸载模型 (释放 ~230MB); 下次使用时惰性重载。"""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if self._idle_unload_seconds > 0:
+            t = threading.Timer(self._idle_unload_seconds, self._unload_idle)
+            t.daemon = True
+            self._timer = t
+            t.start()
+
+    def _unload_idle(self) -> None:
+        with self._lock:
+            if self._recognizer is None:
+                return
+            self._recognizer = None
+            self._timer = None
+        gc.collect()
+        try:
+            import ctypes
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("SenseVoice 模型空闲已卸载 (释放内存)")
 
     def _ensure_model(self) -> bool:
         target = self.model_dir / _MODEL_DIRNAME / "model.int8.onnx"
@@ -55,21 +86,24 @@ class SenseVoiceBackend(STTBackend):
         return target.exists()
 
     def _get_recognizer(self):
-        if self._recognizer is not None:
-            return self._recognizer
-        if not self._ensure_model():
-            return None
-        import sherpa_onnx
+        with self._lock:
+            if self._recognizer is not None:
+                self._schedule_unload_locked()
+                return self._recognizer
+            if not self._ensure_model():
+                return None
+            import sherpa_onnx
 
-        self._recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-            model=str(self.model_dir / _MODEL_DIRNAME / "model.int8.onnx"),
-            tokens=str(self.model_dir / _MODEL_DIRNAME / "tokens.txt"),
-            num_threads=2,
-            use_itn=True,
-            debug=False,
-        )
-        log.info("SenseVoice 模型已加载")
-        return self._recognizer
+            self._recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+                model=str(self.model_dir / _MODEL_DIRNAME / "model.int8.onnx"),
+                tokens=str(self.model_dir / _MODEL_DIRNAME / "tokens.txt"),
+                num_threads=2,
+                use_itn=True,
+                debug=False,
+            )
+            log.info("SenseVoice 模型已加载")
+            self._schedule_unload_locked()
+            return self._recognizer
 
     async def transcribe(self, pcm: bytes, sample_rate: int = 16000) -> STTResult:
         import asyncio

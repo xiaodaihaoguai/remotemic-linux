@@ -10,9 +10,40 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import threading
 import time
 
 log = logging.getLogger(__name__)
+
+_tls = threading.local()
+
+
+def _x_display():
+    """线程本地 python-xlib Display (免 fork, 空闲 CPU 几乎为 0)。"""
+    from Xlib import display
+    dpy = getattr(_tls, "dpy", None)
+    if dpy is None:
+        dpy = display.Display()
+        _tls.dpy = dpy
+    return dpy
+
+
+def _active_window_class_xlib() -> str:
+    from Xlib import X
+    dpy = _x_display()
+    root = dpy.screen().root
+    atom = dpy.intern_atom("_NET_ACTIVE_WINDOW")
+    prop = root.get_full_property(atom, X.AnyPropertyType)
+    if prop is None or not len(prop.value):
+        return ""
+    wid = int(prop.value[0])
+    if wid == 0:
+        return ""
+    win = dpy.create_resource_object("window", wid)
+    wm = win.get_wm_class()          # (instance, class) 或 None
+    if wm:
+        return (wm[1] or wm[0] or "").lower()
+    return ""
 
 TERMINAL_CLASSES = (
     "gnome-terminal", "alacritty", "kitty", "wezterm", "xterm",
@@ -32,8 +63,13 @@ def _run(cmd: list[str], timeout: float = 5.0) -> str:
 def active_window_class() -> str:
     """当前焦点窗口的 WM_CLASS (小写, 用于方案匹配)。
 
-    用 xprop 读 WM_CLASS (xdotool 2016 版无 getwindowclassname 命令)。
+    快路径: python-xlib 直读根窗口 _NET_ACTIVE_WINDOW (无子进程 fork, 空闲零开销);
+    失败时回退 xprop (xdotool 2016 版无 getwindowclassname 命令)。
     """
+    try:
+        return _active_window_class_xlib()
+    except Exception:  # noqa: BLE001
+        pass
     wid = _run(["xdotool", "getactivewindow"], timeout=2.0)
     if not wid:
         return ""
@@ -127,3 +163,27 @@ def activate_window_by_class(wm_class: str) -> bool:
         if _run(["xdotool", "windowactivate", wid]):
             return True
     return False
+
+
+def mouse_move_relative(dx: int, dy: int) -> None:
+    _run(["xdotool", "mousemove_relative", "--", str(dx), str(dy)], timeout=2.0)
+
+
+def mouse_click(button: int) -> None:
+    _run(["xdotool", "click", str(button)], timeout=2.0)
+
+
+def mouse_scroll(clicks: int = 5, down: bool = False) -> None:
+    """X11 滚轮: button 4=向上, button 5=向下 (不依赖输入框焦点)。"""
+    btn = "5" if down else "4"
+    _run(["xdotool", "click", "--repeat", str(max(1, clicks)), "--delay", "20", btn], timeout=2.0)
+
+
+def launch_detached(cmd: list[str]) -> bool:
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return True
+    except OSError:
+        return False

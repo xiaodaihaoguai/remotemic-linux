@@ -1,0 +1,2422 @@
+"""SayAll-Linux 主设置界面 — 1:1 对标无线麦 SayAll 2.0.9 的深色视觉布局。
+
+专注 小米蓝牙语音遥控器 2 Pro (RC003)。
+页面: 按键映射 / 聚焦与翻页 / 组合动作 / 键位方案 / 常用语 / 鼠标模式 /
+      连接与语音(含豆包 20h 额度实时进度与 API 配置) / 回眸 / 设置 / 个人中心
+"""
+from __future__ import annotations
+
+import logging
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+import cairo
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+
+from ..config import CONFIG_PATH, load_config, save_config
+from ..constants import KEY_MAP
+from ..mapping.actions import SYSTEM_ACTIONS, Action
+from ..mapping.presets import build_presets
+from ..mapping.profiles import ProfileStore
+from ..runtime_state import (
+    read_status,
+    restart_daemon,
+    start_daemon_detached,
+    stop_daemon,
+)
+from ..stats import usage
+from . import artwork
+
+log = logging.getLogger(__name__)
+
+# ── 按键元数据 ────────────────────────────────────────────────────────────
+KEY_LABELS = {
+    "up": "上键", "down": "下键", "left": "左键", "right": "右键",
+    "ok": "确定键", "back": "返回键", "home": "主页键", "menu": "菜单键",
+    "volume_up": "音量 +", "volume_down": "音量 -", "power": "电源键",
+    "tv": "TV 键", "voice": "语音键",
+}
+KEY_ICONS = {
+    "power": ("system-shutdown-symbolic", "⏻"),
+    "voice": ("audio-input-microphone-symbolic", "🎤"),
+    "up": ("go-up-symbolic", "↑"),
+    "down": ("go-down-symbolic", "↓"),
+    "left": ("go-previous-symbolic", "←"),
+    "right": ("go-next-symbolic", "→"),
+    "ok": ("emblem-ok-symbolic", "✓"),
+    "back": ("edit-undo-symbolic", "↩"),
+    "home": ("go-home-symbolic", "⌂"),
+    "menu": ("open-menu-symbolic", "☰"),
+    "volume_up": ("audio-volume-high-symbolic", "+"),
+    "volume_down": ("audio-volume-low-symbolic", "-"),
+    "tv": ("video-display-symbolic", "TV"),
+}
+GESTURE_LABELS = {"single": "单击", "double": "双击", "long": "长按"}
+EDITABLE_GESTURES = ("single", "double", "long")
+GLOBAL_KEYS = ("power", "home", "tv")
+LEFT_KEYS = ("power", "up", "left", "back", "home", "menu")
+RIGHT_KEYS = ("voice", "right", "ok", "down", "volume_up", "volume_down", "tv")
+SLOT_LABELS = [("", "不分配"), ("ok", "OK"), ("up", "上"), ("down", "下"),
+               ("left", "左"), ("right", "右")]
+
+CSS = b"""
+* { font-family: "Noto Sans CJK SC", "Noto Sans", "Sans", sans-serif; }
+window { background-color: #1b1c21; color: #ecedef; }
+.sidebar { background-color: #1f2025; border-right: 1px solid #2b2d33; }
+.sidebar-title { font-size: 13pt; font-weight: 700; color: #ffffff; }
+.sidebar-sub { font-size: 8.5pt; color: #8b919a; }
+.nav-item { background-color: transparent; background-image: none; border: none;
+            box-shadow: none; border-radius: 9px; padding: 8px 12px;
+            color: #a9afb8; font-size: 10.5pt; font-weight: 500; }
+.nav-item:hover { background-color: #2a2c33; color: #ecedef; }
+.nav-item.active { background-color: #24344f; color: #6ea8ff; font-weight: 600; }
+.page-title { font-size: 19pt; font-weight: 700; color: #ffffff; }
+.page-sub { font-size: 9.5pt; color: #8b919a; }
+.card { background-color: #25262b; border: 1px solid #32343b; border-radius: 12px; padding: 14px; }
+.card-title { font-size: 11.5pt; font-weight: 700; color: #f2f3f5; }
+.card-sub { font-size: 9pt; color: #8b919a; }
+.key-card { background-color: #25262b; border: 1px solid #32343b; border-radius: 11px; padding: 7px 8px 6px 8px; }
+.key-card.selected { border: 2px solid #4f8df7; background-color: #272a32; }
+.card-header-btn { background-color: transparent; background-image: none; border: none;
+                   box-shadow: none; padding: 0; min-height: 0; }
+.card-header-btn:hover { background-color: transparent; }
+.key-name { font-size: 10pt; font-weight: 700; color: #f2f3f5; }
+.key-icon { color: #cfd4dc; }
+.chip { background-color: #33353d; color: #aeb4bd; border-radius: 6px; padding: 2px 8px; font-size: 8.5pt; }
+.chip-green { background-color: rgba(53, 199, 89, 0.16); color: #35c759; }
+.chip-amber { background-color: rgba(230, 162, 60, 0.16); color: #e6a23c; }
+.chip-blue { background-color: rgba(79, 141, 247, 0.16); color: #6ea8ff; }
+.gesture-cell { background-color: #2c2e34; background-image: none; border: none;
+                box-shadow: none; border-radius: 7px; padding: 4px 3px; min-height: 0; }
+.gesture-cell:hover { background-color: #363942; }
+.gesture-label { font-size: 7.5pt; color: #8b919a; }
+.gesture-action { font-size: 9pt; font-weight: 600; color: #6ea8ff; }
+.gesture-action-none { font-size: 9pt; color: #6f757e; }
+.pill { border-radius: 14px; padding: 4px 15px; background-color: #2a2c32;
+        background-image: none; border: 1px solid #3a3d45; color: #b7bdc6;
+        font-size: 9.5pt; font-weight: 600; box-shadow: none; min-height: 0; }
+.pill:hover { background-color: #32353d; }
+.pill.active { background-color: #24344f; border-color: #4f8df7; color: #7db0ff; }
+button, button { background-color: #2f3138; background-image: none; color: #ecedef;
+              border: 1px solid #3d4048; border-radius: 8px; padding: 6px 12px;
+              box-shadow: none; font-size: 9.5pt; }
+button:hover { background-color: #393c45; }
+button.accent { background-color: #2b5db8; border-color: #4f8df7; color: #ffffff; font-weight: 600; }
+button.accent:hover { background-color: #346bcc; }
+button.danger { color: #ff8080; border-color: #5b3333; }
+.hint { color: #8b919a; font-size: 9pt; }
+.hint-small { color: #7b818a; font-size: 8.5pt; }
+.row-ok { color: #35c759; font-weight: 600; }
+.row-warn { color: #e6a23c; font-weight: 600; }
+.big-title { font-size: 15pt; font-weight: 700; color: #ffffff; }
+.stat-value { font-size: 22pt; font-weight: 700; color: #ffffff; }
+.stat-label { font-size: 9pt; color: #8b919a; }
+.rank-row { padding: 4px 0; }
+.rank-num { color: #6ea8ff; font-weight: 700; font-size: 9.5pt; }
+.rank-name { font-size: 10pt; color: #e3e5e8; }
+.rank-count { font-size: 9.5pt; color: #9aa0a8; }
+.row-accent { color: #6ea8ff; font-weight: 600; }
+row, entry { background-color: #2a2c32; color: #ecedef; border-radius: 7px; }
+entry { border: 1px solid #3a3d45; padding: 6px 8px; }
+entry:focus { border-color: #4f8df7; }
+dropdown, combobox button, comboboxtext button { background-color: #2f3138; color: #ecedef;
+              border: 1px solid #3d4048; border-radius: 8px; padding: 5px 8px; box-shadow: none; }
+list { background-color: #2f3138; color: #ecedef; }
+progressbar.quota-bar trough { min-height: 10px; background-color: #2c2e34;
+                               border-radius: 5px; border: none; }
+progressbar.quota-bar progress { min-height: 10px; background-color: #4f8df7; border-radius: 5px; }
+scale trough { background-color: #2c2e34; border-radius: 4px; min-height: 4px; }
+scale highlight { background-color: #4f8df7; border-radius: 4px; }
+scale slider { background-color: #ecedef; border: 1px solid #8b919a; border-radius: 50%;
+               min-width: 14px; min-height: 14px; }
+separator { background-color: #32343b; }
+.dialog-bg { background-color: #202126; }
+"""
+
+
+def _rr(cr: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+    r = min(r, w / 2.0, h / 2.0)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+def _translate(widget: Gtk.Widget, dest: Gtk.Widget) -> tuple[float, float] | None:
+    """兼容 PyGObject 新旧返回值: translate_coordinates 可能返回 (x, y) 或 (ok, x, y)。"""
+    try:
+        res = widget.translate_coordinates(dest, 0, 0)
+    except Exception:  # noqa: BLE001
+        return None
+    if res is None:
+        return None
+    if len(res) == 3:
+        ok, x, y = res
+        return (float(x), float(y)) if ok else None
+    if len(res) == 2:
+        return float(res[0]), float(res[1])
+    return None
+
+
+def _clear_box(box: Gtk.Container) -> None:
+    for child in box.get_children():
+        box.remove(child)
+
+
+def _icon_widget(logical: str) -> Gtk.Widget:
+    name, fallback = KEY_ICONS[logical]
+    try:
+        theme = Gtk.IconTheme.get_default()
+        if theme.has_icon(name):
+            img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
+            img.get_style_context().add_class("key-icon")
+            return img
+    except Exception:  # noqa: BLE001
+        pass
+    lbl = Gtk.Label(label=fallback)
+    lbl.get_style_context().add_class("key-icon")
+    return lbl
+
+
+def _heading(title: str, subtitle: str = "") -> Gtk.Box:
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    t = Gtk.Label(label=title)
+    t.get_style_context().add_class("page-title")
+    t.set_xalign(0.0)
+    box.pack_start(t, False, False, 0)
+    if subtitle:
+        s = Gtk.Label(label=subtitle)
+        s.get_style_context().add_class("page-sub")
+        s.set_xalign(0.0)
+        box.pack_start(s, False, False, 0)
+    return box
+
+
+def _scrolled(child: Gtk.Widget) -> Gtk.ScrolledWindow:
+    sw = Gtk.ScrolledWindow()
+    sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    sw.set_overlay_scrolling(False)
+    sw.add(child)
+    return sw
+
+
+# ── 遥控器矢量画布 ────────────────────────────────────────────────────────
+class RemoteCanvas(Gtk.DrawingArea):
+    """银色拉丝小米 RC003 实物图 (Cairo) + 点击选键命中。"""
+
+    def __init__(self, on_select=None, width: int = 280, height: int = 560,
+                 interactive: bool = True) -> None:
+        super().__init__()
+        self.set_size_request(width, height)
+        self._on_select = on_select
+        self.selected = ""
+        self.anchors: dict[str, tuple[float, float, float, float]] = {}
+        self.connect("draw", self._on_draw)
+        if interactive:
+            self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            self.connect("button-press-event", self._on_click)
+
+    def _on_draw(self, widget, cr):
+        w = widget.get_allocated_width()
+        h = widget.get_allocated_height()
+        rw = min(152.0, w * 0.62)
+        rh = min(h - 14.0, 536.0)
+        self.anchors = artwork.draw_rc003_remote(cr, w / 2.0, h / 2.0, rw, rh,
+                                                 selected=self.selected)
+        return False
+
+    def _on_click(self, widget, event):
+        for key, (ax, ay, rx, ry) in self.anchors.items():
+            dx = (event.x - ax) / max(rx, 1.0)
+            dy = (event.y - ay) / max(ry, 1.0)
+            if dx * dx + dy * dy <= 1.2:
+                if self._on_select:
+                    self._on_select(key)
+                return True
+        return False
+
+
+# ── 统计柱状图 ────────────────────────────────────────────────────────────
+class BarChart(Gtk.DrawingArea):
+    def __init__(self) -> None:
+        super().__init__()
+        self.set_size_request(-1, 170)
+        self.data: list[dict] = []
+        self.connect("draw", self._on_draw)
+
+    def set_data(self, rows: list[dict]) -> None:
+        self.data = rows or []
+        self.queue_draw()
+
+    def _on_draw(self, widget, cr):
+        w = widget.get_allocated_width()
+        h = widget.get_allocated_height()
+        rows = self.data
+        values = [float(r.get("value", 0.0)) for r in rows]
+        maxv = max(values) if values else 0.0
+        if not rows or maxv <= 0:
+            cr.set_source_rgb(0.55, 0.58, 0.63)
+            cr.select_font_face("Sans")
+            cr.set_font_size(11)
+            cr.move_to(w / 2.0 - 46, h / 2.0)
+            cr.show_text("最近 14 天暂无语音记录")
+            return False
+        left, right, top, bottom = 6.0, 6.0, 12.0, 22.0
+        plot_w = max(10.0, w - left - right)
+        plot_h = max(10.0, h - top - bottom)
+        n = len(rows)
+        gap = 5.0
+        bw = max(6.0, (plot_w - gap * (n - 1)) / n)
+        for i, r in enumerate(rows):
+            v = float(r.get("value", 0.0))
+            bh = plot_h * (v / maxv) if v > 0 else 2.0
+            x = left + i * (bw + gap)
+            y = top + plot_h - bh
+            if v > 0:
+                cr.set_source_rgba(0.31, 0.55, 0.96, 0.95)
+            else:
+                cr.set_source_rgba(0.35, 0.37, 0.42, 0.7)
+            _rr(cr, x, y, bw, bh, min(3.0, bw / 2.0))
+            cr.fill()
+            cr.set_source_rgb(0.52, 0.55, 0.60)
+            cr.select_font_face("Sans")
+            cr.set_font_size(7.5)
+            label = str(r.get("label", ""))
+            tw = cr.text_extents(label).width
+            if i % 2 == 0 or n <= 8:
+                cr.move_to(x + bw / 2.0 - tw / 2.0, h - 7.0)
+                cr.show_text(label)
+        return False
+
+
+# ── 主应用 ────────────────────────────────────────────────────────────────
+class SettingsApp:
+    def __init__(self, initial_page: str = "keys") -> None:
+        self.store = ProfileStore()
+        self.store.load(presets=build_presets())
+        self.current_profile = "default"
+        self.selected_key = "ok"
+        self.key_cards: dict[str, Gtk.Widget] = {}
+        self.key_cell_labels: dict[tuple[str, str], Gtk.Label] = {}
+        self.key_card_chips: dict[str, Gtk.Label] = {}
+        self.nav_buttons: dict[str, Gtk.Button] = {}
+        self._gain_save_id: int = 0
+        self._lines_timer_id: int = 0
+        self._tick_timer_id: int = 0
+        self._build_ui()
+        self._switch_page(initial_page)
+        self._tick_timer_id = GLib.timeout_add(1500, self._on_tick)
+
+    # ── 窗口框架 ─────────────────────────────────────────────────────────
+    def _build_ui(self) -> None:
+        self.win = Gtk.Window(title="SayAll-Linux · 设置")
+        self.win.set_default_size(1380, 900)
+        self.win.set_size_request(1180, 760)
+        self.win.connect("destroy", Gtk.main_quit)
+        self._apply_css(self.win)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        root.pack_start(self._build_sidebar(), False, False, 0)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(120)
+        pages = [
+            ("keys", "按键映射", self._build_keys_page),
+            ("scroll", "聚焦与翻页", self._build_scroll_page),
+            ("macros", "组合动作", self._build_macros_page),
+            ("profiles", "键位方案", self._build_profiles_page),
+            ("phrases", "常用语", self._build_phrases_page),
+            ("mouse", "鼠标模式", self._build_mouse_page),
+            ("conn", "连接与语音", self._build_conn_page),
+            ("history", "回眸", self._build_history_page),
+            ("settings", "设置", self._build_settings_page),
+            ("center", "个人中心", self._build_center_page),
+        ]
+        for key, _, builder in pages:
+            self.stack.add_named(builder(), key)
+        root.pack_start(self.stack, True, True, 0)
+        self.win.add(root)
+        self.win.show_all()
+        self._lines_timer_id = GLib.timeout_add(700, self._lines_tick)
+
+    @staticmethod
+    def _apply_css(widget: Gtk.Widget) -> None:
+        style = Gtk.CssProvider()
+        style.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            widget.get_screen(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def _build_sidebar(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.get_style_context().add_class("sidebar")
+        box.set_size_request(198, -1)
+        box.set_margin_top(0)
+        box.set_margin_bottom(0)
+
+        # 顶部 logo
+        head = Gtk.Box(spacing=10)
+        head.set_margin_top(18)
+        head.set_margin_bottom(16)
+        head.set_margin_start(14)
+        head.set_margin_end(12)
+        icon_path = artwork.ICON_PNG_PATH
+        if icon_path.exists():
+            try:
+                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                    str(icon_path), 42, 42, True)
+                img = Gtk.Image.new_from_pixbuf(pix)
+                head.pack_start(img, False, False, 0)
+            except Exception:  # noqa: BLE001
+                pass
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        t = Gtk.Label(label="SayAll-Linux")
+        t.get_style_context().add_class("sidebar-title")
+        t.set_xalign(0.0)
+        s = Gtk.Label(label="2.0 · RC003 专版")
+        s.get_style_context().add_class("sidebar-sub")
+        s.set_xalign(0.0)
+        title_box.pack_start(t, False, False, 0)
+        title_box.pack_start(s, False, False, 0)
+        head.pack_start(title_box, False, False, 0)
+        box.pack_start(head, False, False, 0)
+
+        nav_items = [
+            ("keys", "⌨  按键映射"),
+            ("scroll", "⇅  聚焦与翻页"),
+            ("macros", "☰  组合动作"),
+            ("profiles", "▤  键位方案"),
+            ("phrases", "❝  常用语"),
+            ("mouse", "◈  鼠标模式"),
+            ("conn", "🔗  连接与语音"),
+            ("history", "◔  回眸"),
+            ("settings", "⚙  设置"),
+        ]
+        for key, label in nav_items:
+            btn = Gtk.Button(label=label)
+            btn.get_style_context().add_class("nav-item")
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.connect("clicked", lambda _b, k=key: self._switch_page(k))
+            box.pack_start(btn, False, False, 0)
+            self.nav_buttons[key] = btn
+
+        # 底部: 个人中心 + 连接状态
+        bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        bottom.set_margin_bottom(14)
+        bottom.set_margin_start(8)
+        bottom.set_margin_end(8)
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        bottom.pack_start(sep, False, False, 4)
+        center_btn = Gtk.Button(label="◉  个人中心")
+        center_btn.get_style_context().add_class("nav-item")
+        center_btn.set_relief(Gtk.ReliefStyle.NONE)
+        center_btn.connect("clicked", lambda _b: self._switch_page("center"))
+        bottom.pack_start(center_btn, False, False, 0)
+        self.nav_buttons["center"] = center_btn
+
+        self.sidebar_status = Gtk.Label(label="● 等待连接")
+        self.sidebar_status.get_style_context().add_class("chip")
+        self.sidebar_status.get_style_context().add_class("chip-amber")
+        self.sidebar_status.set_xalign(0.0)
+        self.sidebar_status.set_margin_start(8)
+        self.sidebar_status.set_text("● 等待连接")
+        bottom.pack_start(self.sidebar_status, False, False, 4)
+        box.pack_end(bottom, False, False, 0)
+        return box
+
+    def _switch_page(self, key: str) -> None:
+        if not self.stack.get_child_by_name(key):
+            key = "keys"
+        self.stack.set_visible_child_name(key)
+        for k, btn in self.nav_buttons.items():
+            ctx = btn.get_style_context()
+            if k == key:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+        if key == "keys":
+            self._refresh_keys_page()
+        elif key == "conn":
+            self._refresh_conn()
+        elif key == "center":
+            self._refresh_center()
+        elif key == "settings":
+            self._refresh_settings()
+        elif key == "profiles":
+            self._rebuild_profiles_page()
+        elif key == "macros":
+            self._rebuild_macros_page()
+        elif key == "phrases":
+            self._rebuild_phrases_page()
+        elif key == "scroll":
+            self._refresh_scroll_page()
+        elif key == "history":
+            self._refresh_history_page()
+        if hasattr(self, "lines_canvas"):
+            self.lines_canvas.queue_draw()
+
+    # ── 页 1: 按键映射 (视觉遥控器 + 卡片 + 连线) ─────────────────────────
+    def _build_keys_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.set_margin_top(10)
+        page.set_margin_start(16)
+        page.set_margin_end(16)
+        page.set_margin_bottom(6)
+
+        top = Gtk.Box(spacing=12)
+        top.pack_start(_heading("按键映射", "点击按键进行设置"), False, False, 0)
+
+        toggle_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        tl = Gtk.Label(label="自定义按键")
+        tl.get_style_context().add_class("hint")
+        tl.set_xalign(0.0)
+        self.custom_switch = Gtk.Switch()
+        self.custom_switch.set_active(self.store.custom_mapping_enabled)
+        self.custom_switch.set_halign(Gtk.Align.START)
+        self.custom_switch.connect("state-set", self._on_custom_toggle)
+        toggle_box.pack_start(tl, False, False, 0)
+        toggle_box.pack_start(self.custom_switch, False, False, 0)
+        top.pack_start(toggle_box, False, False, 22)
+
+        btn_new = Gtk.Button(label="创建新的键位方案")
+        btn_new.set_valign(Gtk.Align.CENTER)
+        btn_new.connect("clicked", self._on_new_profile_from_keys)
+        top.pack_end(btn_new, False, False, 0)
+        page.pack_start(top, False, False, 0)
+
+        self.pills_box = Gtk.Box(spacing=8)
+        page.pack_start(self.pills_box, False, False, 0)
+
+        # 三列布局: 左卡 | 遥控器 | 右卡 + 连线覆盖层
+        self.content_overlay = Gtk.Overlay()
+        base = Gtk.Box(spacing=18)
+        base.set_margin_top(4)
+
+        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        left_col.set_size_request(345, -1)
+        for logical in LEFT_KEYS:
+            left_col.pack_start(self._build_key_card(logical), False, False, 0)
+
+        center_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        center_box.set_hexpand(True)
+        center_box.set_valign(Gtk.Align.CENTER)
+        self.remote_canvas = RemoteCanvas(
+            on_select=self._select_key, width=290, height=560, interactive=True)
+        center_box.pack_start(self.remote_canvas, True, True, 0)
+
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        right_col.set_size_request(360, -1)
+        for logical in RIGHT_KEYS:
+            right_col.pack_start(self._build_key_card(logical), False, False, 0)
+
+        base.pack_start(left_col, False, False, 0)
+        base.pack_start(center_box, True, True, 0)
+        base.pack_start(right_col, False, False, 0)
+
+        self.content_overlay.add(base)
+        self.lines_canvas = Gtk.DrawingArea()
+        self.lines_canvas.connect("draw", self._draw_connector_lines)
+        self.content_overlay.add_overlay(self.lines_canvas)
+        self.content_overlay.set_overlay_pass_through(self.lines_canvas, True)
+
+        page.pack_start(_scrolled(self.content_overlay), True, True, 0)
+        self._refresh_profile_pills()
+        return page
+
+    def _build_key_card(self, logical: str) -> Gtk.Widget:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        card.get_style_context().add_class("key-card")
+        self.key_cards[logical] = card
+
+        header_btn = Gtk.Button()
+        header_btn.get_style_context().add_class("card-header-btn")
+        header_btn.set_relief(Gtk.ReliefStyle.NONE)
+        hb = Gtk.Box(spacing=6)
+        hb.pack_start(_icon_widget(logical), False, False, 0)
+        name_lbl = Gtk.Label()
+        name_lbl.set_markup(f"<b>{KEY_LABELS[logical]}</b>")
+        name_lbl.get_style_context().add_class("key-name")
+        hb.pack_start(name_lbl, False, False, 0)
+        chip = Gtk.Label(label="")
+        chip.get_style_context().add_class("chip")
+        chip.set_valign(Gtk.Align.CENTER)
+        hb.pack_end(chip, False, False, 0)
+        header_btn.add(hb)
+        header_btn.connect("clicked", lambda *_: self._select_key(logical))
+        card.pack_start(header_btn, False, False, 0)
+        self.key_card_chips[logical] = chip
+
+        if logical == "voice":
+            desc = Gtk.Label()
+            desc.set_markup(
+                "<span foreground='#8b919a'>按住说话，松手即上屏（内置语音转写）。"
+                "语音键生命周期固定，不参与普通按键动作映射。</span>")
+            desc.set_line_wrap(True)
+            desc.set_max_width_chars(36)
+            desc.set_xalign(0.0)
+            card.pack_start(desc, False, False, 0)
+            return card
+
+        cells = Gtk.Box(spacing=6, homogeneous=True)
+        for gesture in EDITABLE_GESTURES:
+            btn = Gtk.Button()
+            btn.get_style_context().add_class("gesture-cell")
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            bv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            gl = Gtk.Label(label=GESTURE_LABELS[gesture])
+            gl.get_style_context().add_class("gesture-label")
+            al = Gtk.Label(label="无动作")
+            al.get_style_context().add_class("gesture-action-none")
+            al.set_ellipsize(Pango.EllipsizeMode.END)
+            al.set_max_width_chars(11)
+            bv.pack_start(gl, False, False, 0)
+            bv.pack_start(al, False, False, 0)
+            btn.add(bv)
+            btn.connect("clicked", self._on_cell_clicked, logical, gesture)
+            cells.pack_start(btn, True, True, 0)
+            self.key_cell_labels[(logical, gesture)] = al
+        card.pack_start(cells, False, False, 0)
+        return card
+
+    def _refresh_profile_pills(self) -> None:
+        _clear_box(self.pills_box)
+        for name in self.store.profiles:
+            btn = Gtk.Button(label=name)
+            btn.get_style_context().add_class("pill")
+            if name == self.current_profile:
+                btn.get_style_context().add_class("active")
+            btn.connect("clicked", self._on_pill_clicked, name)
+            self.pills_box.pack_start(btn, False, False, 0)
+        self.pills_box.show_all()
+
+    def _on_pill_clicked(self, _btn, name: str) -> None:
+        self.current_profile = name
+        self._refresh_profile_pills()
+        self._refresh_keys_page()
+
+    def _refresh_keys_page(self) -> None:
+        if self.current_profile not in self.store.profiles:
+            self.current_profile = "default"
+        self._refresh_profile_pills()
+        profile = self.store.profiles[self.current_profile]
+        for logical in KEY_LABELS:
+            chip = self.key_card_chips.get(logical)
+            if chip is not None:
+                if logical == "voice":
+                    chip.set_text("语音触发键")
+                elif logical in GLOBAL_KEYS:
+                    chip.set_text("全局按键 · 按住时")
+                else:
+                    has_rep = profile.has_gesture(logical, "long_repeat")
+                    chip.set_text("按住时 重复单击动作" if has_rep else "按住时")
+        for (logical, gesture), lbl in self.key_cell_labels.items():
+            act = self._current_action(logical, gesture)
+            self._set_action_label(lbl, act)
+        self._select_key(self.selected_key)
+
+    @staticmethod
+    def _set_action_label(lbl: Gtk.Label, act: Action | None) -> None:
+        ctx = lbl.get_style_context()
+        ctx.remove_class("gesture-action")
+        ctx.remove_class("gesture-action-none")
+        if act is not None and act.kind != "disabled":
+            lbl.set_text(act.display())
+            ctx.add_class("gesture-action")
+        else:
+            lbl.set_text("无动作")
+            ctx.add_class("gesture-action-none")
+
+    def _current_action(self, logical: str, gesture: str) -> Action | None:
+        if logical in GLOBAL_KEYS:
+            return self.store.global_keys.get(logical, {}).get(gesture)
+        profile = self.store.profiles.get(self.current_profile)
+        if profile is None:
+            return None
+        return profile.action(logical, gesture)
+
+    def _select_key(self, logical: str) -> None:
+        if logical not in self.key_cards:
+            return
+        self.selected_key = logical
+        for key, card in self.key_cards.items():
+            ctx = card.get_style_context()
+            if key == logical:
+                ctx.add_class("selected")
+            else:
+                ctx.remove_class("selected")
+        if hasattr(self, "remote_canvas"):
+            self.remote_canvas.selected = logical
+            self.remote_canvas.queue_draw()
+        if hasattr(self, "lines_canvas"):
+            self.lines_canvas.queue_draw()
+
+    def _on_cell_clicked(self, _btn, logical: str, gesture: str) -> None:
+        if logical == "voice":
+            return
+        self._select_key(logical)
+        current = self._current_action(logical, gesture)
+        dialog = ActionDialog(self.win, current, store=self.store)
+        if dialog.run() == Gtk.ResponseType.OK:
+            result = dialog.result
+            if logical in GLOBAL_KEYS:
+                self.store.global_keys.setdefault(logical, {})[gesture] = result
+            else:
+                self.store.profiles[self.current_profile].set(logical, gesture, result)
+            self.store.save()
+            self._refresh_keys_page()
+        dialog.destroy()
+
+    def _on_custom_toggle(self, _switch, state: bool) -> bool:
+        self.store.custom_mapping_enabled = bool(state)
+        self.store.save()
+        return False
+
+    def _on_new_profile_from_keys(self, _btn) -> None:
+        self._create_profile_dialog()
+        self._refresh_keys_page()
+
+    def _create_profile_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="新建键位方案", transient_for=self.win, modal=True)
+        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                           Gtk.STOCK_OK, Gtk.ResponseType.OK)
+        dialog.set_default_size(420, 150)
+        box = dialog.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_top(12)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+        name_entry = Gtk.Entry()
+        name_entry.set_placeholder_text("方案名 (如 myapp)")
+        wm_entry = Gtk.Entry()
+        wm_entry.set_placeholder_text("窗口匹配 WM_CLASS (逗号分隔, 如 code,cursor)")
+        box.add(name_entry)
+        box.add(wm_entry)
+        box.show_all()
+        if dialog.run() == Gtk.ResponseType.OK:
+            name = name_entry.get_text().strip()
+            wm = [w.strip().lower() for w in wm_entry.get_text().split(",") if w.strip()]
+            if name and name not in self.store.profiles:
+                self.store.add_profile(name, wm)
+                self.store.save()
+                self.current_profile = name
+        dialog.destroy()
+
+    def _draw_connector_lines(self, widget, cr):
+        if not hasattr(self, "remote_canvas") or not self.key_cards:
+            return False
+        if not self.remote_canvas.anchors:
+            return False
+        if not widget.get_realized():
+            return False
+        off = _translate(self.remote_canvas, widget)
+        if off is None:
+            return False
+        ox, oy = off
+        for key, (ax, ay, rx, ry) in self.remote_canvas.anchors.items():
+            card = self.key_cards.get(key)
+            if card is None:
+                continue
+            coff = _translate(card, widget)
+            if coff is None:
+                continue
+            cx, cy = coff
+            cw = card.get_allocated_width()
+            ch = card.get_allocated_height()
+            if cw <= 1 or ch <= 1:
+                continue
+            sx, sy = ox + ax, oy + ay
+            if cx + cw <= ox:       # 卡片在左侧列
+                tx, ty = cx + cw, cy + ch / 2.0
+            elif cx > ox:           # 卡片在右侧列
+                tx, ty = cx, cy + ch / 2.0
+            else:
+                continue
+            selected = (key == self.selected_key)
+            if selected:
+                cr.set_source_rgba(0.31, 0.62, 1.0, 0.95)
+                cr.set_line_width(2.2)
+            else:
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.20)
+                cr.set_line_width(1.2)
+            dx = tx - sx
+            cr.move_to(sx, sy)
+            cr.curve_to(sx + dx * 0.45, sy, tx - dx * 0.45, ty, tx, ty)
+            cr.stroke()
+            cr.arc(sx, sy, 3.2 if selected else 2.0, 0, 2 * math.pi)
+            cr.fill()
+            # 小箭头指向卡片
+            if selected:
+                cr.set_source_rgba(0.31, 0.62, 1.0, 0.95)
+                cr.move_to(tx, ty)
+                cr.line_to(tx - 6 if dx > 0 else tx + 6, ty - 4)
+                cr.line_to(tx - 6 if dx > 0 else tx + 6, ty + 4)
+                cr.close_path()
+                cr.fill()
+        return False
+
+    def _lines_tick(self) -> bool:
+        try:
+            if self.stack.get_visible_child_name() == "keys" and self.win.get_mapped():
+                self.lines_canvas.queue_draw()
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    # ── 页 2: 聚焦与翻页 ─────────────────────────────────────────────────
+    def _build_scroll_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.pack_start(_heading("聚焦与翻页", "音量键翻页 / 滚动 / 标签切换 — 无需输入框焦点，任何应用生效"), False, False, 0)
+
+        # 翻页/滚动配置卡
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.get_style_context().add_class("card")
+        t = Gtk.Label(label="音量键动作（当前方案: 默认）")
+        t.get_style_context().add_class("card-title")
+        t.set_xalign(0.0)
+        card.pack_start(t, False, False, 0)
+
+        self.scroll_rows: dict[tuple[str, str], Gtk.Label] = {}
+        grid = Gtk.Grid()
+        grid.set_row_spacing(8)
+        grid.set_column_spacing(12)
+        row = 0
+        for logical, gesture in (("volume_up", "single"), ("volume_down", "single"),
+                                 ("volume_up", "double"), ("volume_down", "double")):
+            name = Gtk.Label(label=f"{KEY_LABELS[logical]} · {GESTURE_LABELS[gesture]}")
+            name.set_xalign(0.0)
+            name.set_size_request(140, -1)
+            grid.attach(name, 0, row, 1, 1)
+            val = Gtk.Label(label="—")
+            val.set_xalign(0.0)
+            val.get_style_context().add_class("row-accent")
+            grid.attach(val, 1, row, 1, 1)
+            btn = Gtk.Button(label="编辑")
+            btn.connect("clicked", self._on_edit_volume_action, logical, gesture)
+            grid.attach(btn, 2, row, 1, 1)
+            self.scroll_rows[(logical, gesture)] = val
+            row += 1
+        card.pack_start(grid, False, False, 0)
+
+        quick = Gtk.Box(spacing=8)
+        for label, fn in (
+            ("上下翻页 (PageUp/PageDown)", self._preset_page_updown),
+            ("平滑滚动 (滚轮)", self._preset_scroll),
+            ("切换标签页 (Ctrl+Tab)", self._preset_tabs),
+            ("恢复系统音量", self._preset_volume),
+        ):
+            b = Gtk.Button(label=label)
+            b.connect("clicked", lambda _w, f=fn: f())
+            quick.pack_start(b, False, False, 0)
+        card.pack_start(quick, False, False, 0)
+
+        hint = Gtk.Label()
+        hint.set_markup("<span foreground='#8b919a'>说明: 音量键单击默认控制系统音量。设为翻页/滚动后可在任意窗口滚动内容或翻页（滚轮不依赖输入框焦点，PageUp/PageDown 适合网页/编辑器）。</span>")
+        hint.set_xalign(0.0)
+        hint.set_line_wrap(True)
+        card.pack_start(hint, False, False, 0)
+        page.pack_start(card, False, False, 0)
+
+        # 全局按键 / 窗口切换
+        card2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card2.get_style_context().add_class("card")
+        t2 = Gtk.Label(label="全局按键与窗口切换")
+        t2.get_style_context().add_class("card-title")
+        t2.set_xalign(0.0)
+        card2.pack_start(t2, False, False, 0)
+        self.global_rows: dict[tuple[str, str], Gtk.Label] = {}
+        grid2 = Gtk.Grid()
+        grid2.set_row_spacing(8)
+        grid2.set_column_spacing(12)
+        row = 0
+        for logical in GLOBAL_KEYS:
+            for gesture in EDITABLE_GESTURES:
+                name = Gtk.Label(label=f"{KEY_LABELS[logical]} · {GESTURE_LABELS[gesture]}")
+                name.set_xalign(0.0)
+                name.set_size_request(140, -1)
+                grid2.attach(name, 0, row, 1, 1)
+                val = Gtk.Label(label="—")
+                val.set_xalign(0.0)
+                val.get_style_context().add_class("row-accent")
+                grid2.attach(val, 1, row, 1, 1)
+                btn = Gtk.Button(label="编辑")
+                btn.connect("clicked", self._on_edit_global_action, logical, gesture)
+                grid2.attach(btn, 2, row, 1, 1)
+                self.global_rows[(logical, gesture)] = val
+                row += 1
+        card2.pack_start(grid2, False, False, 0)
+        page.pack_start(card2, False, False, 0)
+
+        # 鼠标滚动提示
+        card3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card3.get_style_context().add_class("card")
+        t3 = Gtk.Label(label="鼠标模式下的方向键")
+        t3.get_style_context().add_class("card-title")
+        t3.set_xalign(0.0)
+        card3.pack_start(t3, False, False, 0)
+        d3 = Gtk.Label(label="开启鼠标模式后，方向键将移动鼠标指针，OK 左键、返回 右键；指针速度可在「鼠标模式」页调整。")
+        d3.get_style_context().add_class("hint")
+        d3.set_xalign(0.0)
+        d3.set_line_wrap(True)
+        card3.pack_start(d3, False, False, 0)
+        b3 = Gtk.Button(label="前往鼠标模式设置")
+        b3.set_halign(Gtk.Align.START)
+        b3.connect("clicked", lambda _b: self._switch_page("mouse"))
+        card3.pack_start(b3, False, False, 0)
+        page.pack_start(card3, False, False, 0)
+        return _scrolled(page)
+
+    def _refresh_scroll_page(self) -> None:
+        d = self.store.profiles["default"]
+        for (logical, gesture), lbl in self.scroll_rows.items():
+            act = d.action(logical, gesture)
+            lbl.set_text(act.display() if act and act.kind != "disabled" else "无动作")
+        for (logical, gesture), lbl in self.global_rows.items():
+            act = self.store.global_keys.get(logical, {}).get(gesture)
+            lbl.set_text(act.display() if act and act.kind != "disabled" else "无动作")
+
+    def _on_edit_volume_action(self, _btn, logical: str, gesture: str) -> None:
+        d = self.store.profiles["default"]
+        dialog = ActionDialog(self.win, d.action(logical, gesture), store=self.store)
+        if dialog.run() == Gtk.ResponseType.OK:
+            d.set(logical, gesture, dialog.result)
+            self.store.save()
+            self._refresh_scroll_page()
+        dialog.destroy()
+
+    def _on_edit_global_action(self, _btn, logical: str, gesture: str) -> None:
+        cur = self.store.global_keys.get(logical, {}).get(gesture)
+        dialog = ActionDialog(self.win, cur, store=self.store)
+        if dialog.run() == Gtk.ResponseType.OK:
+            self.store.global_keys.setdefault(logical, {})[gesture] = dialog.result
+            self.store.save()
+            self._refresh_scroll_page()
+        dialog.destroy()
+
+    def _apply_volume_preset(self, up: Action, down: Action) -> None:
+        d = self.store.profiles["default"]
+        d.set("volume_up", "single", up)
+        d.set("volume_down", "single", down)
+        self.store.save()
+        self._refresh_scroll_page()
+
+    def _preset_page_updown(self) -> None:
+        self._apply_volume_preset(Action.system("page_up"), Action.system("page_down"))
+
+    def _preset_scroll(self) -> None:
+        self._apply_volume_preset(Action.system("scroll_up"), Action.system("scroll_down"))
+
+    def _preset_tabs(self) -> None:
+        self._apply_volume_preset(Action.system("tab_next"), Action.system("tab_prev"))
+
+    def _preset_volume(self) -> None:
+        self._apply_volume_preset(Action.system("volume_up"), Action.system("volume_down"))
+
+    # ── 页 3: 组合动作 (宏) ──────────────────────────────────────────────
+    def _build_macros_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        header = Gtk.Box(spacing=12)
+        header.pack_start(_heading("组合动作", "将多个操作按顺序执行，可绑定到任意按键的单击/双击/长按"), True, True, 0)
+        btn_new = Gtk.Button(label="＋ 新建组合动作")
+        btn_new.set_valign(Gtk.Align.CENTER)
+        btn_new.connect("clicked", self._on_new_macro)
+        header.pack_end(btn_new, False, False, 0)
+        page.pack_start(header, False, False, 0)
+        self.macros_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.pack_start(_scrolled(self.macros_box), True, True, 0)
+        return page
+
+    def _rebuild_macros_page(self) -> None:
+        _clear_box(self.macros_box)
+        for idx, macro in enumerate(self.store.macros):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.get_style_context().add_class("card")
+            row = Gtk.Box(spacing=8)
+            name = Gtk.Label()
+            name.set_markup(f"<b>{GLib.markup_escape_text(str(macro.get('name', '未命名')))}</b>")
+            name.set_xalign(0.0)
+            row.pack_start(name, True, True, 0)
+            steps = macro.get("steps", [])
+            chip = Gtk.Label(label=f"{len(steps)} 步")
+            chip.get_style_context().add_class("chip")
+            row.pack_end(chip, False, False, 0)
+            btn_edit = Gtk.Button(label="编辑")
+            btn_edit.connect("clicked", self._on_edit_macro, idx)
+            row.pack_end(btn_edit, False, False, 0)
+            btn_del = Gtk.Button(label="删除")
+            btn_del.get_style_context().add_class("danger")
+            btn_del.connect("clicked", self._on_delete_macro, idx)
+            row.pack_end(btn_del, False, False, 0)
+            card.pack_start(row, False, False, 0)
+            summary = []
+            for i, step in enumerate(steps, 1):
+                act = Action.from_dict(step if isinstance(step, dict) else step.to_dict())
+                delay = int(step.get("meta", {}).get("delay_ms", 80)) if isinstance(step, dict) else 80
+                summary.append(f"{i}. {act.display()}  (+{delay}ms)")
+            lbl = Gtk.Label(label=" → ".join(summary) if summary else "（空）")
+            lbl.get_style_context().add_class("hint")
+            lbl.set_xalign(0.0)
+            lbl.set_line_wrap(True)
+            card.pack_start(lbl, False, False, 0)
+            self.macros_box.pack_start(card, False, False, 0)
+        if not self.store.macros:
+            lbl = Gtk.Label(label="还没有组合动作，点击右上角「新建组合动作」开始。")
+            lbl.get_style_context().add_class("hint")
+            self.macros_box.pack_start(lbl, False, False, 0)
+        self.macros_box.show_all()
+
+    def _on_new_macro(self, _btn) -> None:
+        dlg = MacroDialog(self.win, {"name": "", "steps": []}, self.store)
+        if dlg.run() == Gtk.ResponseType.OK and dlg.result:
+            self.store.macros.append(dlg.result)
+            self.store.save()
+            self._rebuild_macros_page()
+        dlg.destroy()
+
+    def _on_edit_macro(self, _btn, idx: int) -> None:
+        if idx >= len(self.store.macros):
+            return
+        dlg = MacroDialog(self.win, self.store.macros[idx], self.store)
+        if dlg.run() == Gtk.ResponseType.OK and dlg.result:
+            self.store.macros[idx] = dlg.result
+            self.store.save()
+            self._rebuild_macros_page()
+        dlg.destroy()
+
+    def _on_delete_macro(self, _btn, idx: int) -> None:
+        if 0 <= idx < len(self.store.macros):
+            self.store.macros.pop(idx)
+            self.store.save()
+            self._rebuild_macros_page()
+
+    # ── 页 4: 键位方案 ───────────────────────────────────────────────────
+    def _build_profiles_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        header = Gtk.Box(spacing=12)
+        header.pack_start(_heading("键位方案", "为不同应用保存整套按键方案，切换窗口时自动生效（按 WM_CLASS 匹配）"), True, True, 0)
+        btn_new = Gtk.Button(label="＋ 新建方案")
+        btn_new.set_valign(Gtk.Align.CENTER)
+        btn_new.connect("clicked", self._on_new_profile_btn)
+        header.pack_end(btn_new, False, False, 0)
+        page.pack_start(header, False, False, 0)
+        self.profiles_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.pack_start(_scrolled(self.profiles_box), True, True, 0)
+        return page
+
+    def _rebuild_profiles_page(self) -> None:
+        _clear_box(self.profiles_box)
+        for name, prof in self.store.profiles.items():
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.get_style_context().add_class("card")
+            row = Gtk.Box(spacing=8)
+            is_default = (name == "default")
+            nm = Gtk.Label()
+            nm.set_markup(f"<b>{GLib.markup_escape_text(name)}</b>")
+            nm.set_xalign(0.0)
+            row.pack_start(nm, False, False, 0)
+            if is_default:
+                chip = Gtk.Label(label="默认方案")
+                chip.get_style_context().add_class("chip-blue")
+                row.pack_start(chip, False, False, 0)
+            row.pack_start(Gtk.Box(), True, True, 0)
+            btn_keys = Gtk.Button(label="编辑按键")
+            btn_keys.connect("clicked", self._on_profile_edit_keys, name)
+            row.pack_end(btn_keys, False, False, 0)
+            btn_copy = Gtk.Button(label="复制副本")
+            btn_copy.connect("clicked", self._on_profile_duplicate, name)
+            row.pack_end(btn_copy, False, False, 0)
+            if not is_default:
+                btn_del = Gtk.Button(label="删除")
+                btn_del.get_style_context().add_class("danger")
+                btn_del.connect("clicked", self._on_profile_delete, name)
+                row.pack_end(btn_del, False, False, 0)
+            card.pack_start(row, False, False, 0)
+            wm_row = Gtk.Box(spacing=8)
+            wm_lbl = Gtk.Label(label="匹配窗口 (WM_CLASS):")
+            wm_lbl.get_style_context().add_class("hint")
+            wm_row.pack_start(wm_lbl, False, False, 0)
+            wm_entry = Gtk.Entry()
+            wm_entry.set_text(", ".join(prof.wm_classes))
+            wm_entry.set_placeholder_text("如 code, cursor")
+            wm_entry.set_hexpand(True)
+            wm_row.pack_start(wm_entry, True, True, 0)
+            btn_save = Gtk.Button(label="保存")
+            btn_save.connect("clicked", self._on_profile_save_wm, name, wm_entry)
+            wm_row.pack_start(btn_save, False, False, 0)
+            card.pack_start(wm_row, False, False, 0)
+            self.profiles_box.pack_start(card, False, False, 0)
+        self.profiles_box.show_all()
+
+    def _on_new_profile_btn(self, _btn) -> None:
+        self._create_profile_dialog()
+        self._rebuild_profiles_page()
+
+    def _on_profile_edit_keys(self, _btn, name: str) -> None:
+        self.current_profile = name
+        self._switch_page("keys")
+
+    def _on_profile_save_wm(self, _btn, name: str, entry: Gtk.Entry) -> None:
+        prof = self.store.profiles.get(name)
+        if prof is None:
+            return
+        prof.wm_classes = [w.strip().lower() for w in entry.get_text().split(",") if w.strip()]
+        self.store.save()
+
+    def _on_profile_duplicate(self, _btn, name: str) -> None:
+        base = name + "-copy"
+        new_name = base
+        i = 2
+        while new_name in self.store.profiles:
+            new_name = f"{base}{i}"
+            i += 1
+        self.store.duplicate_profile(name, new_name)
+        self.store.save()
+        self._rebuild_profiles_page()
+
+    def _on_profile_delete(self, _btn, name: str) -> None:
+        self.store.delete_profile(name)
+        if self.current_profile == name:
+            self.current_profile = "default"
+        self.store.save()
+        self._rebuild_profiles_page()
+
+    # ── 页 5: 常用语 ─────────────────────────────────────────────────────
+    def _build_phrases_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.pack_start(_heading("常用语", "内置 12 条中英双语常用语（对标 SayAll）· 可在按键映射中绑定「输入常用语」动作"), False, False, 0)
+        self.phrases_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.pack_start(_scrolled(self.phrases_box), True, True, 0)
+        return page
+
+    def _rebuild_phrases_page(self) -> None:
+        _clear_box(self.phrases_box)
+        for i, ph in enumerate(self.store.phrases):
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            card.get_style_context().add_class("card")
+            num = Gtk.Label(label=f"{ph.get('id', i + 1)}")
+            num.set_size_request(22, -1)
+            num.get_style_context().add_class("rank-num")
+            card.pack_start(num, False, False, 0)
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            zh = Gtk.Label()
+            zh.set_markup(f"<b>{GLib.markup_escape_text(str(ph.get('zh', '')))}</b>")
+            zh.set_xalign(0.0)
+            zh.set_line_wrap(True)
+            en = Gtk.Label(label=str(ph.get("en", "")))
+            en.get_style_context().add_class("hint")
+            en.set_xalign(0.0)
+            en.set_line_wrap(True)
+            texts.pack_start(zh, False, False, 0)
+            texts.pack_start(en, False, False, 0)
+            card.pack_start(texts, True, True, 0)
+            combo = Gtk.ComboBoxText()
+            for sid, slabel in SLOT_LABELS:
+                combo.append(sid if sid else "_none", slabel)
+            combo.set_active_id(ph.get("slot") or "_none")
+            combo.connect("changed", self._on_phrase_slot_changed, i)
+            card.pack_end(combo, False, False, 0)
+            btn_edit = Gtk.Button(label="编辑")
+            btn_edit.connect("clicked", self._on_edit_phrase, i)
+            card.pack_end(btn_edit, False, False, 0)
+            self.phrases_box.pack_start(card, False, False, 0)
+        self.phrases_box.show_all()
+
+    def _on_phrase_slot_changed(self, combo: Gtk.ComboBoxText, idx: int) -> None:
+        if idx >= len(self.store.phrases):
+            return
+        sid = combo.get_active_id()
+        self.store.phrases[idx]["slot"] = "" if sid in (None, "_none") else sid
+        self.store.save()
+
+    def _on_edit_phrase(self, _btn, idx: int) -> None:
+        if idx >= len(self.store.phrases):
+            return
+        ph = self.store.phrases[idx]
+        dialog = Gtk.Dialog(title="编辑常用语", transient_for=self.win, modal=True)
+        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                           Gtk.STOCK_OK, Gtk.ResponseType.OK)
+        dialog.set_default_size(520, 220)
+        box = dialog.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_top(10)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        zh_lbl = Gtk.Label(label="中文内容")
+        zh_lbl.set_xalign(0.0)
+        zh_entry = Gtk.Entry()
+        zh_entry.set_text(str(ph.get("zh", "")))
+        en_lbl = Gtk.Label(label="英文内容（双击触发）")
+        en_lbl.set_xalign(0.0)
+        en_entry = Gtk.Entry()
+        en_entry.set_text(str(ph.get("en", "")))
+        box.pack_start(zh_lbl, False, False, 0)
+        box.pack_start(zh_entry, False, False, 0)
+        box.pack_start(en_lbl, False, False, 0)
+        box.pack_start(en_entry, False, False, 0)
+        box.show_all()
+        if dialog.run() == Gtk.ResponseType.OK:
+            self.store.phrases[idx]["zh"] = zh_entry.get_text().strip()
+            self.store.phrases[idx]["en"] = en_entry.get_text().strip()
+            self.store.save()
+            self._rebuild_phrases_page()
+        dialog.destroy()
+
+    # ── 页 6: 鼠标模式 ───────────────────────────────────────────────────
+    def _build_mouse_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.pack_start(_heading("鼠标模式", "把遥控器变成无线鼠标：方向键移动指针，OK 左键，返回 右键"), False, False, 0)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.get_style_context().add_class("card")
+        t = Gtk.Label(label="鼠标模式设置")
+        t.get_style_context().add_class("card-title")
+        t.set_xalign(0.0)
+        card.pack_start(t, False, False, 0)
+
+        # 指针速度
+        row = Gtk.Box(spacing=10)
+        row.pack_start(Gtk.Label(label="指针速度"), False, False, 0)
+        self.mouse_speed_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 40, 1)
+        self.mouse_speed_scale.set_value(float(self.store.mouse.get("speed", 16)))
+        self.mouse_speed_scale.set_size_request(340, -1)
+        self.mouse_speed_scale.set_draw_value(False)
+        self.mouse_speed_scale.connect("value-changed", self._on_mouse_speed_changed)
+        row.pack_start(self.mouse_speed_scale, True, True, 0)
+        self.mouse_speed_lbl = Gtk.Label(label=str(self.store.mouse.get("speed", 16)))
+        self.mouse_speed_lbl.set_size_request(28, -1)
+        row.pack_start(self.mouse_speed_lbl, False, False, 0)
+        card.pack_start(row, False, False, 0)
+
+        # 左/右键绑定
+        row2 = Gtk.Box(spacing=10)
+        row2.pack_start(Gtk.Label(label="左键（点击）"), False, False, 0)
+        self.mouse_left_combo = Gtk.ComboBoxText()
+        row2.pack_start(self.mouse_left_combo, False, False, 0)
+        row2.pack_start(Gtk.Label(label="右键"), False, False, 6)
+        self.mouse_right_combo = Gtk.ComboBoxText()
+        row2.pack_start(self.mouse_right_combo, False, False, 0)
+        for key in ("ok", "back", "menu", "tv", "up", "down", "left", "right"):
+            label = KEY_LABELS.get(key, key)
+            self.mouse_left_combo.append(key, label)
+            self.mouse_right_combo.append(key, label)
+        self.mouse_left_combo.set_active_id(str(self.store.mouse.get("left_key", "ok")))
+        self.mouse_right_combo.set_active_id(str(self.store.mouse.get("right_key", "back")))
+        self.mouse_left_combo.connect("changed", self._on_mouse_click_keys_changed)
+        self.mouse_right_combo.connect("changed", self._on_mouse_click_keys_changed)
+        card.pack_start(row2, False, False, 0)
+
+        # 快速绑定切换键
+        bind_row = Gtk.Box(spacing=10)
+        btn_bind = Gtk.Button(label="把 TV 键长按绑定为「切换鼠标模式」")
+        btn_bind.connect("clicked", self._on_bind_mouse_toggle)
+        bind_row.pack_start(btn_bind, False, False, 0)
+        card.pack_start(bind_row, False, False, 0)
+
+        hint = Gtk.Label()
+        hint.set_markup(
+            "<span foreground='#8b919a'>使用方式: 触发绑定的「切换鼠标模式」键开启后，方向键按住连续移动指针，"
+            "OK 左键点击，返回 右键点击；再次触发切换键退出鼠标模式。\n"
+            "鼠标模式下，左/右键绑定键优先执行点击动作。修改速度/绑定后后台守护进程 1 秒内自动热生效。</span>")
+        hint.set_xalign(0.0)
+        hint.set_line_wrap(True)
+        card.pack_start(hint, False, False, 0)
+        page.pack_start(card, False, False, 0)
+        return _scrolled(page)
+
+    def _on_mouse_speed_changed(self, scale: Gtk.Scale) -> None:
+        val = int(round(scale.get_value()))
+        self.mouse_speed_lbl.set_text(str(val))
+        self.store.mouse["speed"] = val
+        self.store.save()
+
+    def _on_mouse_click_keys_changed(self, _combo) -> None:
+        self.store.mouse["left_key"] = self.mouse_left_combo.get_active_id() or "ok"
+        self.store.mouse["right_key"] = self.mouse_right_combo.get_active_id() or "back"
+        self.store.save()
+
+    def _on_bind_mouse_toggle(self, btn: Gtk.Button) -> None:
+        self.store.global_keys.setdefault("tv", {})["long"] = Action.mouse_toggle()
+        self.store.save()
+        btn.set_label("已绑定: TV 键长按 = 切换鼠标模式 ✓")
+
+    # ── 页 7: 连接与语音 (实时额度 + API 配置) ───────────────────────────
+    def _build_conn_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.set_margin_bottom(14)
+
+        # 左列: 设备卡片 + 状态
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        left.set_size_request(380, -1)
+
+        dev_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        dev_card.get_style_context().add_class("card")
+        name = Gtk.Label(label="小米蓝牙遥控器 2 Pro")
+        name.get_style_context().add_class("big-title")
+        name.set_xalign(0.0)
+        sub = Gtk.Label(label="小米蓝牙语音遥控器 · RC003")
+        sub.get_style_context().add_class("hint")
+        sub.set_xalign(0.0)
+        dev_card.pack_start(name, False, False, 0)
+        dev_card.pack_start(sub, False, False, 0)
+
+        status_row = Gtk.Box(spacing=8)
+        self.conn_dot = Gtk.Label(label="●")
+        self.conn_dot.get_style_context().add_class("chip")
+        self.conn_dot.get_style_context().add_class("chip-amber")
+        self.conn_status_lbl = Gtk.Label(label="等待连接")
+        self.conn_status_lbl.get_style_context().add_class("chip")
+        self.conn_status_lbl.get_style_context().add_class("chip-amber")
+        self.conn_battery_lbl = Gtk.Label(label="电量 —")
+        self.conn_battery_lbl.get_style_context().add_class("chip")
+        status_row.pack_start(self.conn_dot, False, False, 0)
+        status_row.pack_start(self.conn_status_lbl, False, False, 0)
+        status_row.pack_start(self.conn_battery_lbl, False, False, 6)
+        dev_card.pack_start(status_row, False, False, 0)
+
+        self.conn_remote = RemoteCanvas(width=330, height=372, interactive=False)
+        self.conn_remote.set_hexpand(True)
+        dev_card.pack_start(self.conn_remote, True, True, 0)
+
+        self.conn_line1 = Gtk.Label(label="● 小米遥控器未连接")
+        self.conn_line2 = Gtk.Label(label="语音未就绪")
+        self.conn_line3 = Gtk.Label(label="语音键已内置：按住说话 / 松手即上屏")
+        for lb in (self.conn_line1, self.conn_line2, self.conn_line3):
+            lb.set_xalign(0.0)
+            lb.get_style_context().add_class("hint")
+            dev_card.pack_start(lb, False, False, 0)
+        left.pack_start(dev_card, False, False, 0)
+
+        # 服务管理小卡
+        svc_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        svc_card.get_style_context().add_class("card")
+        st = Gtk.Label(label="后台守护服务")
+        st.get_style_context().add_class("card-title")
+        st.set_xalign(0.0)
+        svc_card.pack_start(st, False, False, 0)
+        self.conn_service_lbl = Gtk.Label(label="状态读取中…")
+        self.conn_service_lbl.set_xalign(0.0)
+        self.conn_service_lbl.get_style_context().add_class("hint")
+        svc_card.pack_start(self.conn_service_lbl, False, False, 0)
+        btn_row = Gtk.Box(spacing=8)
+        b_start = Gtk.Button(label="启动服务")
+        b_start.connect("clicked", self._on_start_service)
+        b_restart = Gtk.Button(label="重启服务")
+        b_restart.connect("clicked", self._on_restart_service)
+        btn_row.pack_start(b_start, False, False, 0)
+        btn_row.pack_start(b_restart, False, False, 0)
+        svc_card.pack_start(btn_row, False, False, 0)
+        left.pack_start(svc_card, False, False, 0)
+
+        # 右列: 语音识别 + 豆包额度 + API + 音频设置
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        right.set_hexpand(True)
+
+        # 卡 1: 语音转写 + 免费额度 + API
+        stt_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        stt_card.get_style_context().add_class("card")
+        hrow = Gtk.Box(spacing=8)
+        title = Gtk.Label(label="语音识别与豆包免费额度")
+        title.get_style_context().add_class("card-title")
+        title.set_xalign(0.0)
+        hrow.pack_start(title, True, True, 0)
+        self.quota_backend_pill = Gtk.Label(label="本地 SenseVoice")
+        self.quota_backend_pill.get_style_context().add_class("chip")
+        self.quota_backend_pill.get_style_context().add_class("chip-blue")
+        hrow.pack_end(self.quota_backend_pill, False, False, 0)
+        stt_card.pack_start(hrow, False, False, 0)
+
+        # 额度进度条
+        qrow = Gtk.Box(spacing=8)
+        ql = Gtk.Label(label="豆包 20 小时免费额度")
+        ql.get_style_context().add_class("hint")
+        ql.set_xalign(0.0)
+        qrow.pack_start(ql, False, False, 0)
+        self.quota_used_lbl = Gtk.Label(label="已用 0秒 / 20小时")
+        self.quota_used_lbl.get_style_context().add_class("hint")
+        self.quota_used_lbl.set_xalign(1.0)
+        qrow.pack_end(self.quota_used_lbl, False, False, 0)
+        stt_card.pack_start(qrow, False, False, 0)
+
+        self.quota_bar = Gtk.ProgressBar()
+        self.quota_bar.get_style_context().add_class("quota-bar")
+        self.quota_bar.set_fraction(0.0)
+        stt_card.pack_start(self.quota_bar, False, False, 0)
+
+        self.quota_sub_lbl = Gtk.Label(label="今日语音: 0秒 · 免费额度仅按豆包实际转写音频秒数计费")
+        self.quota_sub_lbl.get_style_context().add_class("hint-small")
+        self.quota_sub_lbl.set_xalign(0.0)
+        self.quota_sub_lbl.set_line_wrap(True)
+        stt_card.pack_start(self.quota_sub_lbl, False, False, 0)
+
+        billing = Gtk.Label()
+        billing.set_markup(
+            "<span foreground='#7b818a'>计费说明: 免费 20 小时（半年有效，火山引擎豆包流式语音识别 2.0），"
+            "按住说话说 30 秒扣 30 秒，不说话不扣费（静默 2 秒自动断开）。"
+            "用尽后可开通正式版 1 元/小时 或购买 28 元/30 小时资源包；账户无余额/请求失败时自动降级本地离线 SenseVoice（永久免费）。</span>")
+        billing.set_xalign(0.0)
+        billing.set_line_wrap(True)
+        stt_card.pack_start(billing, False, False, 0)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        stt_card.pack_start(sep, False, False, 2)
+
+        # 后端选择 + 自动降级
+        brow = Gtk.Box(spacing=10)
+        brow.pack_start(Gtk.Label(label="首选后端"), False, False, 0)
+        self.backend_combo = Gtk.ComboBoxText()
+        self.backend_combo.append("doubao", "豆包流式 ASR 2.0 (云端)")
+        self.backend_combo.append("sensevoice", "本地 SenseVoice (离线)")
+        self.backend_combo.connect("changed", self._on_backend_changed)
+        brow.pack_start(self.backend_combo, False, False, 0)
+        brow.pack_start(Gtk.Label(label="失败自动降级到本地"), False, False, 12)
+        self.fallback_switch = Gtk.Switch()
+        self.fallback_switch.connect("state-set", self._on_fallback_changed)
+        brow.pack_start(self.fallback_switch, False, False, 0)
+        stt_card.pack_start(brow, False, False, 0)
+        self.stt_chain_lbl = Gtk.Label()
+        self.stt_chain_lbl.get_style_context().add_class("hint-small")
+        self.stt_chain_lbl.set_xalign(0.0)
+        stt_card.pack_start(self.stt_chain_lbl, False, False, 0)
+
+        # 豆包 API 配置
+        api_title = Gtk.Label()
+        api_title.set_markup("<b>豆包 API 配置</b>  <span foreground='#7b818a'>填写后点保存，后台守护进程 3 秒内自动热加载（无需重启）</span>")
+        api_title.set_xalign(0.0)
+        stt_card.pack_start(api_title, False, False, 4)
+
+        api_grid = Gtk.Grid()
+        api_grid.set_row_spacing(6)
+        api_grid.set_column_spacing(10)
+        cfg = load_config()
+        doubao_cfg = cfg.stt.get("doubao", {}) or {}
+        self.api_entries: dict[str, Gtk.Entry] = {}
+        fields = [
+            ("app_id", "App ID", "火山引擎应用 ID（可选，如 123456）", False),
+            ("access_key", "Access Key", "访问令牌 Access Token（或只填 API Key）", True),
+            ("resource_id", "Resource ID", "如 volc.bigasr.sauc.duration", False),
+            ("api_key", "API Key", "新版控制台单 Key 鉴权（X-Api-Key，可选）", True),
+            ("model", "模型 model", "bigmodel", False),
+        ]
+        for row_i, (field, label, placeholder, is_secret) in enumerate(fields):
+            fl = Gtk.Label(label=label)
+            fl.set_xalign(0.0)
+            fl.set_size_request(96, -1)
+            entry = Gtk.Entry()
+            entry.set_placeholder_text(placeholder)
+            entry.set_hexpand(True)
+            entry.set_text(str(doubao_cfg.get(field, "") or ("bigmodel" if field == "model" else "")))
+            if is_secret:
+                entry.set_visibility(False)
+            api_grid.attach(fl, 0, row_i, 1, 1)
+            api_grid.attach(entry, 1, row_i, 1, 1)
+            self.api_entries[field] = entry
+        stt_card.pack_start(api_grid, False, False, 0)
+
+        api_row = Gtk.Box(spacing=10)
+        btn_save_api = Gtk.Button(label="保存 API 配置并生效")
+        btn_save_api.get_style_context().add_class("accent")
+        btn_save_api.connect("clicked", self._on_save_api)
+        api_row.pack_start(btn_save_api, False, False, 0)
+        self.api_status_lbl = Gtk.Label(label="")
+        self.api_status_lbl.get_style_context().add_class("hint")
+        api_row.pack_start(self.api_status_lbl, False, False, 0)
+        stt_card.pack_start(api_row, False, False, 0)
+        right.pack_start(stt_card, False, False, 0)
+
+        # 卡 2: 语音增益与音频状态
+        audio_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        audio_card.get_style_context().add_class("card")
+        at = Gtk.Label(label="语音增益与音频状态")
+        at.get_style_context().add_class("card-title")
+        at.set_xalign(0.0)
+        audio_card.pack_start(at, False, False, 0)
+
+        grow = Gtk.Box(spacing=10)
+        grow.pack_start(Gtk.Label(label="麦克风增益"), False, False, 0)
+        self.gain_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -24, 24, 1)
+        self.gain_scale.set_value(float(cfg.gain_db))
+        self.gain_scale.set_size_request(360, -1)
+        self.gain_scale.set_draw_value(False)
+        self.gain_scale.connect("value-changed", self._on_gain_changed)
+        grow.pack_start(self.gain_scale, True, True, 0)
+        self.gain_lbl = Gtk.Label(label=f"{cfg.gain_db:+.0f} dB")
+        self.gain_lbl.set_size_request(52, -1)
+        grow.pack_start(self.gain_lbl, False, False, 0)
+        audio_card.pack_start(grow, False, False, 0)
+
+        gh = Gtk.Label()
+        gh.set_markup(
+            "<span foreground='#7b818a'>实测 RC003 解码 PCM 峰值接近 0 dBFS（容易削波），默认 -6 dB 衰减；"
+            "觉得识别偏小可调高到 0~+6 dB。修改后后台自动热生效。</span>")
+        gh.set_xalign(0.0)
+        gh.set_line_wrap(True)
+        audio_card.pack_start(gh, False, False, 0)
+
+        self.audio_status_lbl = Gtk.Label(label="音频状态: 内置直出（BLE 通道内存解码）· 系统默认输出设备未被修改")
+        self.audio_status_lbl.get_style_context().add_class("hint")
+        self.audio_status_lbl.set_xalign(0.0)
+        self.audio_status_lbl.set_line_wrap(True)
+        audio_card.pack_start(self.audio_status_lbl, False, False, 0)
+
+        ar = Gtk.Box(spacing=8)
+        b_reload = Gtk.Button(label="保存并刷新状态")
+        b_reload.connect("clicked", self._on_gain_save_now)
+        ar.pack_start(b_reload, False, False, 0)
+        b_reconn = Gtk.Button(label="重新连接遥控器")
+        b_reconn.connect("clicked", self._on_restart_service)
+        ar.pack_start(b_reconn, False, False, 0)
+        audio_card.pack_start(ar, False, False, 0)
+        right.pack_start(audio_card, False, False, 0)
+
+        page.pack_start(_scrolled(left), False, False, 0)
+        page.pack_start(_scrolled(right), True, True, 0)
+        self._refresh_conn()
+        return page
+
+    def _on_start_service(self, _btn) -> None:
+        start_daemon_detached()
+        self._refresh_conn()
+
+    def _on_restart_service(self, _btn) -> None:
+        restart_daemon()
+        self._refresh_conn()
+
+    def _on_gain_changed(self, scale: Gtk.Scale) -> None:
+        val = float(scale.get_value())
+        self.gain_lbl.set_text(f"{val:+.0f} dB")
+        if self._gain_save_id:
+            GLib.source_remove(self._gain_save_id)
+        self._gain_save_id = GLib.timeout_add(350, self._save_gain_now)
+
+    def _save_gain_now(self) -> bool:
+        self._gain_save_id = 0
+        self._write_gain_config(float(self.gain_scale.get_value()))
+        return False
+
+    def _on_gain_save_now(self, _btn) -> None:
+        self._write_gain_config(float(self.gain_scale.get_value()))
+        self.api_status_lbl.set_markup("<span color='#35c759'>增益已保存 ✓ 后台自动生效</span>")
+        self._refresh_conn()
+
+    def _write_gain_config(self, val: float) -> None:
+        cfg = load_config()
+        raw = dict(cfg.raw)
+        voice = dict(raw.get("voice", {}))
+        voice["gain_db"] = round(val, 1)
+        raw["voice"] = voice
+        save_config(raw)
+
+    def _on_save_api(self, _btn) -> None:
+        cfg = load_config()
+        raw = dict(cfg.raw)
+        stt = dict(raw.get("stt", {}))
+        doubao = dict(stt.get("doubao", {}))
+        for field, entry in self.api_entries.items():
+            doubao[field] = entry.get_text().strip()
+        stt["doubao"] = doubao
+        raw["stt"] = stt
+        save_config(raw)
+        self.api_status_lbl.set_markup(
+            "<span color='#35c759'>已保存 ✓ 后台守护进程 3 秒内自动生效（无需重启）</span>")
+        self._refresh_conn(skip_entries=True)
+
+    def _on_backend_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if getattr(self, "_conn_loading", False):
+            return
+        backend = combo.get_active_id()
+        if not backend:
+            return
+        cfg = load_config()
+        raw = dict(cfg.raw)
+        stt = dict(raw.get("stt", {}))
+        stt["backend"] = backend
+        raw["stt"] = stt
+        save_config(raw)
+        self._refresh_conn(skip_entries=True)
+
+    def _on_fallback_changed(self, _switch, state: bool) -> bool:
+        if getattr(self, "_conn_loading", False):
+            return False
+        cfg = load_config()
+        raw = dict(cfg.raw)
+        stt = dict(raw.get("stt", {}))
+        stt["auto_fallback"] = bool(state)
+        raw["stt"] = stt
+        save_config(raw)
+        self._refresh_conn(skip_entries=True)
+        return False
+
+    def _refresh_conn(self, skip_entries: bool = False) -> None:
+        if not hasattr(self, "conn_status_lbl"):
+            return
+        st = read_status()
+        connected = bool(st.get("ble_connected"))
+        voice_ready = bool(st.get("voice_ready"))
+        battery = st.get("battery")
+        running = bool(st.get("running"))
+
+        for lb in (self.conn_dot, self.conn_status_lbl):
+            ctx = lb.get_style_context()
+            ctx.remove_class("chip-green")
+            ctx.remove_class("chip-amber")
+            if connected:
+                ctx.add_class("chip-green")
+            else:
+                ctx.add_class("chip-amber")
+        self.conn_status_lbl.set_text("已连接" if connected else "等待连接")
+        self.conn_battery_lbl.set_text(f"电量 {battery}%" if battery is not None else "电量 —")
+
+        for lb, cond, ok_text, wait_text in (
+            (self.conn_line1, connected, "● 小米遥控器已连接", "● 小米遥控器未连接"),
+            (self.conn_line2, voice_ready, "语音已就绪，按住麦克风键即可说话", "语音未就绪（等待蓝牙连接）"),
+        ):
+            lb.set_text(ok_text if cond else wait_text)
+            ctx = lb.get_style_context()
+            ctx.remove_class("row-accent")
+            if cond:
+                ctx.add_class("row-accent")
+
+        self.conn_service_lbl.set_text(
+            f"运行中 · PID {st.get('pid', 0)} · 电量 {battery if battery is not None else '—'}%"
+            if running else "未运行（点击下方按钮启动）")
+
+        # 额度与统计 (实时)
+        summ = usage.summarize_usage()
+        used = float(summ["doubao_voice_seconds"])
+        quota = float(summ["doubao_quota_seconds"])
+        remain = float(summ["doubao_remaining_seconds"])
+        self.quota_bar.set_fraction(min(1.0, used / quota) if quota > 0 else 0.0)
+        self.quota_used_lbl.set_text(
+            f"已用 {usage.format_duration(used)} / 20 小时 · 剩余 {usage.format_duration(remain)}")
+        self.quota_sub_lbl.set_text(
+            f"今日语音: {usage.format_duration(summ['today_voice_seconds'])} · "
+            f"本周语音: {usage.format_duration(summ['week_voice_seconds'])} · "
+            f"本地 SenseVoice 兜底不消耗豆包额度")
+
+        backend = st.get("stt_backend") or "sensevoice"
+        self.quota_backend_pill.set_text(
+            "豆包流式 ASR 2.0" if backend == "doubao" else "本地 SenseVoice")
+        ctx = self.quota_backend_pill.get_style_context()
+        ctx.remove_class("chip-green")
+        ctx.remove_class("chip-blue")
+        ctx.add_class("chip-green" if backend == "doubao" else "chip-blue")
+
+        # 配置界面同步（仅首次/外部变动时更新条目, 避免打断输入）
+        if not skip_entries:
+            cfg = load_config()
+            self._conn_loading = True
+            try:
+                self.backend_combo.set_active_id(
+                    cfg.stt_backend if cfg.stt_backend in ("doubao", "sensevoice") else "sensevoice")
+                self.fallback_switch.set_active(cfg.stt_auto_fallback)
+            finally:
+                self._conn_loading = False
+            chain = ("豆包流式 ASR 2.0 (云) ──失败/未配置──▶ 本地 SenseVoice (离线)"
+                     if cfg.stt_auto_fallback else "豆包流式 ASR 2.0 (云) [无自动降级]")
+            if cfg.stt_backend == "sensevoice":
+                chain = "本地 SenseVoice (离线)"
+            self.stt_chain_lbl.set_text(f"当前链路: {chain}")
+
+    # ── 页 8: 回眸 (语音记录) ────────────────────────────────────────────
+    def _build_history_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.pack_start(_heading("回眸", "本机语音记录预览（只存时长/应用/时间，不保存录音与正文）"), False, False, 0)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.get_style_context().add_class("card")
+        self.history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        card.pack_start(self.history_box, False, False, 0)
+        note = Gtk.Label()
+        note.set_markup(
+            "<span foreground='#8b919a'>完整「回眸」转写文本历史与只读 MCP 接口将在后续阶段接入；"
+            "所有数据仅保存在本机 ~/.local/share/sayall-linux/，不上传。</span>")
+        note.set_xalign(0.0)
+        note.set_line_wrap(True)
+        card.pack_start(note, False, False, 4)
+        page.pack_start(_scrolled(card), True, True, 0)
+        return page
+
+    def _refresh_history_page(self) -> None:
+        _clear_box(self.history_box)
+        data = usage.load_usage()
+        sessions = list(reversed(data.get("voice_sessions", [])))[:40]
+        if not sessions:
+            lbl = Gtk.Label(label="还没有语音记录。按住遥控器语音键说一句话即可出现在这里。")
+            lbl.get_style_context().add_class("hint")
+            lbl.set_xalign(0.0)
+            self.history_box.pack_start(lbl, False, False, 0)
+        for s in sessions:
+            row = Gtk.Box(spacing=10)
+            app = Gtk.Label(label=str(s.get("app", "未知应用")))
+            app.set_size_request(160, -1)
+            app.set_xalign(0.0)
+            dur = Gtk.Label(label=usage.format_duration(float(s.get("seconds", 0.0))))
+            dur.get_style_context().add_class("row-accent")
+            dur.set_size_request(100, -1)
+            dur.set_xalign(0.0)
+            backend = s.get("backend", "")
+            be_lbl = Gtk.Label(label="豆包" if backend == "doubao" else "本地")
+            be_lbl.get_style_context().add_class("chip")
+            ts = Gtk.Label(label=str(s.get("ts", "")))
+            ts.get_style_context().add_class("hint")
+            row.pack_start(app, False, False, 0)
+            row.pack_start(dur, False, False, 0)
+            row.pack_start(be_lbl, False, False, 0)
+            row.pack_end(ts, False, False, 0)
+            self.history_box.pack_start(row, False, False, 0)
+        self.history_box.show_all()
+
+    # ── 页 9: 设置 ───────────────────────────────────────────────────────
+    def _build_settings_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        page.pack_start(_heading("设置"), False, False, 0)
+
+        # 应用信息卡
+        info = Gtk.Box(spacing=14)
+        info.get_style_context().add_class("card")
+        if artwork.ICON_PNG_PATH.exists():
+            try:
+                pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                    str(artwork.ICON_PNG_PATH), 60, 60, True)
+                info.pack_start(Gtk.Image.new_from_pixbuf(pix), False, False, 0)
+            except Exception:  # noqa: BLE001
+                pass
+        info_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        nm = Gtk.Label()
+        nm.set_markup("<b>SayAll-Linux</b>")
+        nm.get_style_context().add_class("big-title")
+        nm.set_xalign(0.0)
+        ds = Gtk.Label(label="让语音触手可及 · 小米蓝牙语音遥控器 2 Pro (RC003) 专版")
+        ds.get_style_context().add_class("hint")
+        ds.set_xalign(0.0)
+        info_txt.pack_start(nm, False, False, 0)
+        info_txt.pack_start(ds, False, False, 0)
+        info.pack_start(info_txt, True, True, 0)
+        ver = Gtk.Label(label="当前版本 2.0.0 · Ubuntu 22.04 X11")
+        ver.get_style_context().add_class("hint")
+        info.pack_end(ver, False, False, 0)
+        page.pack_start(info, False, False, 0)
+
+        # 权限与服务
+        perm = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        perm.get_style_context().add_class("card")
+        pt = Gtk.Label(label="权限与服务")
+        pt.get_style_context().add_class("card-title")
+        pt.set_xalign(0.0)
+        perm.pack_start(pt, False, False, 0)
+        self.set_status_lbls = {}
+        for key, label in (("bluetooth", "蓝牙连接"), ("hid", "按键设备 (evdev)"),
+                           ("service", "后台守护服务"), ("audio", "系统音频")):
+            row = Gtk.Box(spacing=10)
+            nl = Gtk.Label(label=label)
+            nl.set_size_request(150, -1)
+            nl.set_xalign(0.0)
+            row.pack_start(nl, False, False, 0)
+            sl = Gtk.Label(label="…")
+            sl.set_xalign(0.0)
+            sl.set_hexpand(True)
+            row.pack_start(sl, True, True, 0)
+            self.set_status_lbls[key] = sl
+            if key == "bluetooth":
+                b = Gtk.Button(label="打开蓝牙设置")
+                b.connect("clicked", self._on_open_bluetooth_settings)
+                row.pack_end(b, False, False, 0)
+            elif key == "service":
+                b = Gtk.Button(label="重启后台服务")
+                b.connect("clicked", self._on_restart_service)
+                row.pack_end(b, False, False, 0)
+            perm.pack_start(row, False, False, 0)
+        page.pack_start(perm, False, False, 0)
+
+        # 通用
+        general = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        general.get_style_context().add_class("card")
+        gt = Gtk.Label(label="通用")
+        gt.get_style_context().add_class("card-title")
+        gt.set_xalign(0.0)
+        general.pack_start(gt, False, False, 0)
+
+        row_auto = Gtk.Box(spacing=10)
+        al = Gtk.Label(label="登录后自动启动后台服务")
+        al.set_xalign(0.0)
+        row_auto.pack_start(al, True, True, 0)
+        self.autostart_switch = Gtk.Switch()
+        self.autostart_switch.set_active(self._autostart_enabled())
+        self.autostart_switch.connect("state-set", self._on_autostart_toggled)
+        row_auto.pack_end(self.autostart_switch, False, False, 0)
+        general.pack_start(row_auto, False, False, 0)
+
+        row_desk = Gtk.Box(spacing=10)
+        dl = Gtk.Label(label="桌面快捷方式")
+        dl.set_xalign(0.0)
+        row_desk.pack_start(dl, True, True, 0)
+        b_desk = Gtk.Button(label="创建 / 修复桌面图标")
+        b_desk.connect("clicked", self._on_install_desktop)
+        row_desk.pack_end(b_desk, False, False, 0)
+        general.pack_start(row_desk, False, False, 0)
+
+        row_cfg = Gtk.Box(spacing=10)
+        cl = Gtk.Label(label="配置文件")
+        cl.set_xalign(0.0)
+        row_cfg.pack_start(cl, True, True, 0)
+        b_cfg = Gtk.Button(label="打开配置目录")
+        b_cfg.connect("clicked", self._on_open_config_dir)
+        row_cfg.pack_end(b_cfg, False, False, 0)
+        general.pack_start(row_cfg, False, False, 0)
+
+        row_reset = Gtk.Box(spacing=10)
+        rl = Gtk.Label(label="使用统计")
+        rl.set_xalign(0.0)
+        row_reset.pack_start(rl, True, True, 0)
+        b_reset = Gtk.Button(label="重置使用统计")
+        b_reset.get_style_context().add_class("danger")
+        b_reset.connect("clicked", self._on_reset_usage)
+        row_reset.pack_end(b_reset, False, False, 0)
+        general.pack_start(row_reset, False, False, 0)
+
+        self.general_status = Gtk.Label(label="")
+        self.general_status.get_style_context().add_class("hint")
+        self.general_status.set_xalign(0.0)
+        general.pack_start(self.general_status, False, False, 0)
+        page.pack_start(general, False, False, 0)
+
+        about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        about.get_style_context().add_class("card")
+        at = Gtk.Label(label="关于")
+        at.get_style_context().add_class("card-title")
+        at.set_xalign(0.0)
+        about.pack_start(at, False, False, 0)
+        desc = Gtk.Label()
+        desc.set_markup(
+            "<span foreground='#8b919a'>小米蓝牙语音遥控器 2 Pro (RC003) Ubuntu 一体化语音桥接守护进程："
+            "BLE ATVV 语音直采 → 本地/豆包语音转写 → 窗口感知粘贴上屏；13 键可编程映射、"
+            "App 专属方案自动切换、组合动作、常用语、鼠标模式；对标无线麦 SayAll.app 全功能。"
+            "语音不从系统麦克风读取，不修改任何 PulseAudio 默认设备。</span>")
+        desc.set_xalign(0.0)
+        desc.set_line_wrap(True)
+        about.pack_start(desc, False, False, 0)
+        page.pack_start(about, False, False, 0)
+        return _scrolled(page)
+
+    def _autostart_file(self) -> Path:
+        return Path.home() / ".config" / "autostart" / "sayall-linux-daemon.desktop"
+
+    def _autostart_enabled(self) -> bool:
+        return self._autostart_file().exists()
+
+    def _on_autostart_toggled(self, _switch, state: bool) -> bool:
+        from ..runtime_state import set_autostart
+        set_autostart(bool(state))
+        self.general_status.set_text(
+            "开机自启动已开启（登录后自动启动后台守护服务）" if state else "开机自启动已关闭")
+        return False
+
+    def _on_install_desktop(self, _btn) -> None:
+        from ..runtime_state import install_desktop_shortcuts
+        paths = install_desktop_shortcuts()
+        self.general_status.set_text("已创建桌面图标: " + " , ".join(str(p) for p in paths))
+
+    def _on_open_config_dir(self, _btn) -> None:
+        try:
+            subprocess.Popen(["xdg-open", str(CONFIG_PATH.parent)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+        self.general_status.set_text(f"配置目录: {CONFIG_PATH.parent}")
+
+    def _on_reset_usage(self, _btn) -> None:
+        dialog = Gtk.MessageDialog(
+            transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="确定重置使用统计吗？")
+        dialog.format_secondary_text("累计按键次数、语音时长、排行榜与豆包额度用量将清零，无法恢复。")
+        resp = dialog.run()
+        dialog.destroy()
+        if resp == Gtk.ResponseType.YES:
+            usage.reset_usage()
+            self.general_status.set_text("使用统计已重置")
+            self._refresh_settings()
+            self._refresh_center()
+
+    def _on_open_bluetooth_settings(self, _btn) -> None:
+        try:
+            subprocess.Popen(["gnome-control-center", "bluetooth"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+    def _refresh_settings(self) -> None:
+        if not hasattr(self, "set_status_lbls"):
+            return
+        st = read_status()
+
+        def _set(key: str, text: str, ok: bool | None):
+            lbl = self.set_status_lbls.get(key)
+            if lbl is None:
+                return
+            ctx = lbl.get_style_context()
+            for cls in ("row-ok", "row-warn"):
+                ctx.remove_class(cls)
+            if ok is True:
+                ctx.add_class("row-ok")
+            elif ok is False:
+                ctx.add_class("row-warn")
+            lbl.set_text(text)
+
+        _set("bluetooth", "已开启 · 遥控器已连接" if st.get("ble_connected") else "已开启 · 等待遥控器连接",
+             bool(st.get("ble_connected")))
+        _set("hid", "已连接（/dev/input 小米蓝牙语音遥控器）" if st.get("hid_connected") else "等待设备连接",
+             bool(st.get("hid_connected")))
+        _set("service", f"运行中 · PID {st.get('pid', 0)}" if st.get("running") else "未运行",
+             bool(st.get("running")))
+        _set("audio", "系统默认音频设备未被修改（BLE 直采，不出现在系统中）", True)
+        if hasattr(self, "autostart_switch"):
+            active = self._autostart_enabled()
+            if self.autostart_switch.get_active() != active:
+                self.autostart_switch.set_active(active)
+
+    # ── 页 10: 个人中心 (图 3) ───────────────────────────────────────────
+    def _build_center_page(self) -> Gtk.Widget:
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        page.set_margin_top(14)
+        page.set_margin_start(18)
+        page.set_margin_end(18)
+        hdr = Gtk.Box(spacing=12)
+        hdr.pack_start(_heading("个人中心", "本机使用统计（不记录音频与听写内容）"), True, True, 0)
+        b_reset = Gtk.Button(label="清空统计")
+        b_reset.get_style_context().add_class("danger")
+        b_reset.set_valign(Gtk.Align.CENTER)
+        b_reset.connect("clicked", self._on_reset_usage)
+        hdr.pack_end(b_reset, False, False, 0)
+        page.pack_start(hdr, False, False, 0)
+
+        # 4 张指标卡
+        cards_row = Gtk.Box(spacing=12, homogeneous=True)
+        self.stat_value_lbls: dict[str, Gtk.Label] = {}
+        for key, label in (
+            ("total_keys", "累计按键次数"),
+            ("total_voice", "累计语音时长"),
+            ("week_keys", "本周按键"),
+            ("longest_voice", "最长单次语音"),
+        ):
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.get_style_context().add_class("card")
+            val = Gtk.Label(label="0")
+            val.get_style_context().add_class("stat-value")
+            val.set_xalign(0.0)
+            lb = Gtk.Label(label=label)
+            lb.get_style_context().add_class("stat-label")
+            lb.set_xalign(0.0)
+            card.pack_start(val, False, False, 0)
+            card.pack_start(lb, False, False, 0)
+            cards_row.pack_start(card, True, True, 0)
+            self.stat_value_lbls[key] = val
+        page.pack_start(cards_row, False, False, 0)
+
+        # 下两列: 排行榜 + 图表/单次排行
+        bottom = Gtk.Box(spacing=12)
+        rank_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        rank_card.get_style_context().add_class("card")
+        rank_card.set_size_request(400, -1)
+        rt = Gtk.Label(label="排行榜")
+        rt.get_style_context().add_class("card-title")
+        rt.set_xalign(0.0)
+        rank_card.pack_start(rt, False, False, 0)
+        sub1 = Gtk.Label(label="常用快捷键 / 动作")
+        sub1.get_style_context().add_class("hint")
+        sub1.set_xalign(0.0)
+        rank_card.pack_start(sub1, False, False, 0)
+        self.action_rank_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        rank_card.pack_start(self.action_rank_box, False, False, 0)
+        sub2 = Gtk.Label(label="实体按键排行")
+        sub2.get_style_context().add_class("hint")
+        sub2.set_xalign(0.0)
+        rank_card.pack_start(sub2, False, False, 6)
+        self.key_rank_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        rank_card.pack_start(self.key_rank_box, False, False, 0)
+
+        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        chart_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        chart_card.get_style_context().add_class("card")
+        ct = Gtk.Label(label="最近 14 天语音时长")
+        ct.get_style_context().add_class("card-title")
+        ct.set_xalign(0.0)
+        chart_card.pack_start(ct, False, False, 0)
+        self.chart = BarChart()
+        chart_card.pack_start(self.chart, True, True, 0)
+        right_col.pack_start(chart_card, False, False, 0)
+
+        sess_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sess_card.get_style_context().add_class("card")
+        st = Gtk.Label(label="单次语音时长排行")
+        st.get_style_context().add_class("card-title")
+        st.set_xalign(0.0)
+        sess_card.pack_start(st, False, False, 0)
+        self.session_rank_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sess_card.pack_start(self.session_rank_box, False, False, 0)
+        right_col.pack_start(sess_card, False, False, 0)
+
+        bottom.pack_start(rank_card, False, False, 0)
+        bottom.pack_start(right_col, True, True, 0)
+        page.pack_start(_scrolled(bottom), True, True, 0)
+        return page
+
+    def _refresh_center(self) -> None:
+        if not hasattr(self, "stat_value_lbls"):
+            return
+        summ = usage.summarize_usage()
+        self.stat_value_lbls["total_keys"].set_text(str(summ["total_key_presses"]))
+        self.stat_value_lbls["total_voice"].set_text(usage.format_duration(summ["total_voice_seconds"]))
+        self.stat_value_lbls["week_keys"].set_text(str(summ["week_key_presses"]))
+        self.stat_value_lbls["longest_voice"].set_text(usage.format_hms(summ["longest_voice_seconds"]))
+
+        _clear_box(self.action_rank_box)
+        if not summ["top_actions"]:
+            hint = Gtk.Label(label="暂无数据")
+            hint.get_style_context().add_class("hint")
+            hint.set_xalign(0.0)
+            self.action_rank_box.pack_start(hint, False, False, 0)
+        for i, (name, cnt) in enumerate(summ["top_actions"], 1):
+            self.action_rank_box.pack_start(self._rank_row(i, name, cnt), False, False, 0)
+
+        _clear_box(self.key_rank_box)
+        if not summ["top_keys"]:
+            hint = Gtk.Label(label="暂无数据")
+            hint.get_style_context().add_class("hint")
+            hint.set_xalign(0.0)
+            self.key_rank_box.pack_start(hint, False, False, 0)
+        for i, (key, cnt) in enumerate(summ["top_keys"], 1):
+            self.key_rank_box.pack_start(
+                self._rank_row(i, KEY_LABELS.get(key, key), cnt), False, False, 0)
+
+        self.chart.set_data([
+            {"label": d["label"], "value": d["voice_seconds"]} for d in summ["last14"]
+        ])
+
+        _clear_box(self.session_rank_box)
+        if not summ["top_sessions"]:
+            hint = Gtk.Label(label="暂无语音记录")
+            hint.get_style_context().add_class("hint")
+            hint.set_xalign(0.0)
+            self.session_rank_box.pack_start(hint, False, False, 0)
+        for i, s in enumerate(summ["top_sessions"], 1):
+            row = Gtk.Box(spacing=10)
+            num = Gtk.Label(label=str(i))
+            num.get_style_context().add_class("rank-num")
+            num.set_size_request(18, -1)
+            dur = Gtk.Label(label=usage.format_hms(float(s.get("seconds", 0.0))))
+            dur.set_size_request(72, -1)
+            dur.set_xalign(0.0)
+            app = Gtk.Label(label=str(s.get("app", "未知应用")))
+            app.set_xalign(0.0)
+            app.set_hexpand(True)
+            ts = Gtk.Label(label=str(s.get("ts", "")))
+            ts.get_style_context().add_class("hint")
+            row.pack_start(num, False, False, 0)
+            row.pack_start(dur, False, False, 0)
+            row.pack_start(app, True, True, 0)
+            row.pack_start(ts, False, False, 0)
+            self.session_rank_box.pack_start(row, False, False, 0)
+        self.action_rank_box.show_all()
+        self.key_rank_box.show_all()
+        self.session_rank_box.show_all()
+
+    @staticmethod
+    def _rank_row(rank: int, name: str, count: int) -> Gtk.Widget:
+        row = Gtk.Box(spacing=10)
+        row.get_style_context().add_class("rank-row")
+        num = Gtk.Label(label=str(rank))
+        num.get_style_context().add_class("rank-num")
+        num.set_size_request(20, -1)
+        nm = Gtk.Label(label=name)
+        nm.get_style_context().add_class("rank-name")
+        nm.set_xalign(0.0)
+        nm.set_ellipsize(Pango.EllipsizeMode.END)
+        nm.set_hexpand(True)
+        cnt = Gtk.Label(label=f"{count} 次")
+        cnt.get_style_context().add_class("rank-count")
+        row.pack_start(num, False, False, 0)
+        row.pack_start(nm, True, True, 0)
+        row.pack_start(cnt, False, False, 0)
+        return row
+
+    # ── 实时心跳刷新 ─────────────────────────────────────────────────────
+    def _on_tick(self) -> bool:
+        try:
+            page = self.stack.get_visible_child_name()
+            st = read_status()
+            # 侧栏状态点
+            if st.get("ble_connected"):
+                bat = st.get("battery")
+                self.sidebar_status.set_text(
+                    f"● 已连接{f'  {bat}%' if bat is not None else ''}")
+                ctx = self.sidebar_status.get_style_context()
+                ctx.remove_class("chip-amber")
+                ctx.add_class("chip-green")
+            else:
+                self.sidebar_status.set_text("● 等待连接")
+                ctx = self.sidebar_status.get_style_context()
+                ctx.remove_class("chip-green")
+                ctx.add_class("chip-amber")
+            if page == "conn":
+                self._refresh_conn()
+            elif page == "center":
+                self._refresh_center()
+            elif page == "settings":
+                self._refresh_settings()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("tick error: %s", exc)
+        return True
+
+
+# ── 动作编辑对话框 ────────────────────────────────────────────────────────
+class ActionDialog(Gtk.Dialog):
+    """动作编辑: 禁用 / 快捷键(可录制) / 系统动作 / 切换应用 / 鼠标模式 / 常用语 / 组合动作。"""
+
+    def __init__(self, parent, current: Action | None, store: ProfileStore | None = None) -> None:
+        super().__init__(title="编辑动作", transient_for=parent, modal=True)
+        self.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                         Gtk.STOCK_OK, Gtk.ResponseType.OK)
+        self.set_default_size(480, 320)
+        self.result: Action = Action.disabled()
+        self.store = store
+        box = self.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_top(12)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+        box.set_margin_bottom(8)
+
+        self.kind_combo = Gtk.ComboBoxText()
+        for kind, label in [
+            ("disabled", "禁用（无动作）"),
+            ("shortcut", "快捷键组合"),
+            ("system", "系统动作"),
+            ("app", "切换 / 打开应用窗口"),
+            ("mouse", "切换鼠标模式"),
+            ("phrase", "输入常用语"),
+            ("macro", "执行组合动作"),
+        ]:
+            self.kind_combo.append(kind, label)
+        box.pack_start(self.kind_combo, False, False, 0)
+
+        # 快捷键
+        self.shortcut_row = Gtk.Box(spacing=6)
+        self.shortcut_entry = Gtk.Entry()
+        self.shortcut_entry.set_placeholder_text("如 ctrl+shift+p / Return / ctrl+u")
+        self.shortcut_row.pack_start(self.shortcut_entry, True, True, 0)
+        btn_rec = Gtk.Button(label="录制")
+        btn_rec.connect("clicked", self._on_record)
+        self.shortcut_row.pack_start(btn_rec, False, False, 0)
+        box.pack_start(self.shortcut_row, False, False, 0)
+        self.shortcut_hint = Gtk.Label()
+        self.shortcut_hint.set_markup("<span foreground='#7b818a'>例: ctrl+c / ctrl+shift+P / alt+Tab / Return / BackSpace / Escape / Page_Up / Home / End</span>")
+        self.shortcut_hint.set_xalign(0.0)
+        box.pack_start(self.shortcut_hint, False, False, 0)
+
+        # 系统动作
+        self.system_row = Gtk.Box(spacing=6)
+        self.system_combo = Gtk.ComboBoxText()
+        for sid, (label, _) in SYSTEM_ACTIONS.items():
+            self.system_combo.append(sid, label)
+        self.system_combo.set_active(0)
+        self.system_row.pack_start(self.system_combo, True, True, 0)
+        box.pack_start(self.system_row, False, False, 0)
+
+        # 应用
+        self.app_row = Gtk.Box(spacing=6)
+        self.app_entry = Gtk.Entry()
+        self.app_entry.set_placeholder_text("WM_CLASS (如 zcode / code / google-chrome / gnome-terminal)")
+        self.app_row.pack_start(self.app_entry, True, True, 0)
+        box.pack_start(self.app_row, False, False, 0)
+
+        # 常用语
+        self.phrase_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.phrase_combo = Gtk.ComboBoxText()
+        self.phrase_combo.append("_custom", "自定义输入…")
+        if store:
+            for ph in store.phrases:
+                self.phrase_combo.append(str(ph.get("id", 0)),
+                                         f"{ph.get('id', '')}. {str(ph.get('zh', ''))[:26]}")
+        self.phrase_combo.set_active_id("_custom")
+        self.phrase_combo.connect("changed", self._on_phrase_combo_changed)
+        self.phrase_row.pack_start(self.phrase_combo, False, False, 0)
+        self.phrase_entry = Gtk.Entry()
+        self.phrase_entry.set_placeholder_text("常用语内容（单击即输入并上屏）")
+        self.phrase_row.pack_start(self.phrase_entry, False, False, 0)
+        box.pack_start(self.phrase_row, False, False, 0)
+
+        # 宏
+        self.macro_row = Gtk.Box(spacing=6)
+        self.macro_combo = Gtk.ComboBoxText()
+        if store:
+            for i, m in enumerate(store.macros):
+                self.macro_combo.append(str(i), str(m.get("name", f"组合 {i + 1}")))
+        self.macro_combo.set_active(0)
+        self.macro_row.pack_start(self.macro_combo, True, True, 0)
+        box.pack_start(self.macro_row, False, False, 0)
+
+        if current and current.kind != "disabled":
+            self.kind_combo.set_active_id(current.kind)
+            if current.kind == "shortcut":
+                self.shortcut_entry.set_text(str(current.value))
+            elif current.kind == "system":
+                self.system_combo.set_active_id(str(current.value))
+            elif current.kind == "app":
+                self.app_entry.set_text(str(current.value))
+            elif current.kind == "phrase":
+                self.phrase_entry.set_text(str(current.value))
+            elif current.kind == "macro":
+                name = current.meta.get("name", "")
+                if store:
+                    for i, m in enumerate(store.macros):
+                        if m.get("name") == name:
+                            self.macro_combo.set_active(i)
+                            break
+        else:
+            self.kind_combo.set_active_id("disabled")
+        self.kind_combo.connect("changed", self._on_kind_changed)
+        self._on_kind_changed(self.kind_combo)
+        self.connect("response", self._on_response)
+        self.show_all()
+
+        if current and current.kind == "phrase" and store:
+            for ph in store.phrases:
+                if ph.get("zh") == current.value:
+                    self.phrase_combo.set_active_id(str(ph.get("id", 0)))
+                    break
+
+    def _on_phrase_combo_changed(self, combo: Gtk.ComboBoxText) -> None:
+        cid = combo.get_active_id()
+        if cid and cid != "_custom" and self.store:
+            for ph in self.store.phrases:
+                if str(ph.get("id", 0)) == cid:
+                    self.phrase_entry.set_text(str(ph.get("zh", "")))
+                    break
+
+    def _on_kind_changed(self, combo: Gtk.ComboBoxText) -> None:
+        kind = combo.get_active_id() or "disabled"
+        self.shortcut_row.set_visible(kind == "shortcut")
+        self.shortcut_hint.set_visible(kind == "shortcut")
+        self.system_row.set_visible(kind == "system")
+        self.app_row.set_visible(kind == "app")
+        self.phrase_row.set_visible(kind == "phrase")
+        self.macro_row.set_visible(kind == "macro")
+
+    def _on_record(self, _btn) -> None:
+        recorder = Gtk.Dialog(title="请按键盘组合键…", transient_for=self, modal=True)
+        recorder.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL)
+        recorder.set_default_size(340, 100)
+        lbl = Gtk.Label(label="按下组合键（如 Ctrl+Shift+P），按下后自动填充")
+        recorder.get_content_area().add(lbl)
+        recorder.show_all()
+        captured: list[str] = []
+        mods_only = {"Control_L", "Control_R", "Shift_L", "Shift_R",
+                     "Alt_L", "Alt_R", "Super_L", "Super_R", "Meta_L", "Meta_R"}
+
+        def on_key(_widget, event):
+            if event.type == Gdk.EventType.KEY_RELEASE:
+                return False
+            parts = []
+            if event.state & Gdk.ModifierType.CONTROL_MASK:
+                parts.append("ctrl")
+            if event.state & Gdk.ModifierType.SHIFT_MASK:
+                parts.append("shift")
+            if event.state & Gdk.ModifierType.MOD1_MASK:
+                parts.append("alt")
+            if event.state & Gdk.ModifierType.SUPER_MASK:
+                parts.append("super")
+            keyname = Gdk.keyval_name(event.keyval)
+            if keyname and keyname not in mods_only:
+                if len(keyname) == 1:
+                    keyname = keyname.lower()
+                parts.append(keyname)
+                captured.append("+".join(parts))
+                recorder.response(Gtk.ResponseType.CANCEL)
+                return True
+            return False
+
+        recorder.connect("key-press-event", on_key)
+        recorder.run()
+        if captured:
+            self.shortcut_entry.set_text(captured[-1])
+        recorder.destroy()
+
+    def _on_response(self, dialog, response_id):
+        if response_id != Gtk.ResponseType.OK:
+            return
+        kind = self.kind_combo.get_active_id() or "disabled"
+        if kind == "disabled":
+            self.result = Action.disabled()
+        elif kind == "shortcut":
+            keys = self.shortcut_entry.get_text().strip()
+            self.result = Action.shortcut(keys) if keys else Action.disabled()
+        elif kind == "system":
+            self.result = Action.system(self.system_combo.get_active_id() or "esc")
+        elif kind == "app":
+            wm = self.app_entry.get_text().strip()
+            self.result = Action.app(wm) if wm else Action.disabled()
+        elif kind == "mouse":
+            self.result = Action.mouse_toggle()
+        elif kind == "phrase":
+            text = self.phrase_entry.get_text().strip()
+            self.result = Action.phrase(text) if text else Action.disabled()
+        elif kind == "macro":
+            idx = self.macro_combo.get_active()
+            if self.store and idx is not None and 0 <= idx < len(self.store.macros):
+                macro = self.store.macros[idx]
+                steps = [dict(s) if isinstance(s, dict) else s.to_dict()
+                         for s in (macro.get("steps") or [])]
+                self.result = Action.macro(steps, name=str(macro.get("name", "")))
+            else:
+                self.result = Action.disabled()
+
+
+# ── 组合动作编辑器 ────────────────────────────────────────────────────────
+class MacroDialog(Gtk.Dialog):
+    def __init__(self, parent, macro: dict, store: ProfileStore) -> None:
+        super().__init__(title="编辑组合动作", transient_for=parent, modal=True)
+        self.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                         Gtk.STOCK_OK, Gtk.ResponseType.OK)
+        self.set_default_size(560, 420)
+        self.store = store
+        self.result: dict | None = None
+        self.steps: list[dict] = [dict(s) for s in (macro.get("steps") or [])]
+        box = self.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_top(10)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+
+        name_row = Gtk.Box(spacing=8)
+        name_row.pack_start(Gtk.Label(label="名称"), False, False, 0)
+        self.name_entry = Gtk.Entry()
+        self.name_entry.set_text(str(macro.get("name", "")))
+        self.name_entry.set_placeholder_text("组合动作名称")
+        name_row.pack_start(self.name_entry, True, True, 0)
+        box.pack_start(name_row, False, False, 0)
+
+        self.steps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.pack_start(_scrolled(self.steps_box), True, True, 0)
+
+        btn_add = Gtk.Button(label="＋ 添加步骤")
+        btn_add.connect("clicked", self._on_add_step)
+        box.pack_start(btn_add, False, False, 0)
+        self._rebuild_steps()
+        self.connect("response", self._on_response)
+        self.show_all()
+
+    def _rebuild_steps(self) -> None:
+        _clear_box(self.steps_box)
+        if not self.steps:
+            lbl = Gtk.Label(label="还没有步骤，点击下方「添加步骤」")
+            lbl.get_style_context().add_class("hint")
+            lbl.set_xalign(0.0)
+            self.steps_box.pack_start(lbl, False, False, 0)
+        for i, step in enumerate(self.steps):
+            act = Action.from_dict(step)
+            row = Gtk.Box(spacing=8)
+            num = Gtk.Label(label=f"{i + 1}.")
+            num.set_size_request(20, -1)
+            desc = Gtk.Label(label=act.display())
+            desc.set_xalign(0.0)
+            desc.set_ellipsize(Pango.EllipsizeMode.END)
+            desc.set_hexpand(True)
+            delay_lbl = Gtk.Label(label="延迟ms")
+            delay_lbl.get_style_context().add_class("hint")
+            spin = Gtk.SpinButton.new_with_range(0, 5000, 50)
+            spin.set_value(float(step.get("meta", {}).get("delay_ms", 80)))
+            spin.connect("value-changed", self._on_delay_changed, i)
+            b_edit = Gtk.Button(label="编辑")
+            b_edit.connect("clicked", self._on_edit_step, i)
+            b_del = Gtk.Button(label="✕")
+            b_del.connect("clicked", self._on_del_step, i)
+            row.pack_start(num, False, False, 0)
+            row.pack_start(desc, True, True, 0)
+            row.pack_start(delay_lbl, False, False, 0)
+            row.pack_start(spin, False, False, 0)
+            row.pack_start(b_edit, False, False, 0)
+            row.pack_start(b_del, False, False, 0)
+            self.steps_box.pack_start(row, False, False, 0)
+        self.steps_box.show_all()
+
+    def _on_delay_changed(self, spin: Gtk.SpinButton, idx: int) -> None:
+        if 0 <= idx < len(self.steps):
+            meta = dict(self.steps[idx].get("meta", {}))
+            meta["delay_ms"] = int(spin.get_value())
+            self.steps[idx]["meta"] = meta
+
+    def _on_add_step(self, _btn) -> None:
+        dlg = ActionDialog(self, None, store=self.store)
+        if dlg.run() == Gtk.ResponseType.OK and dlg.result.kind != "disabled":
+            d = dlg.result.to_dict()
+            d.setdefault("meta", {})["delay_ms"] = 80
+            self.steps.append(d)
+            self._rebuild_steps()
+        dlg.destroy()
+
+    def _on_edit_step(self, _btn, idx: int) -> None:
+        if not (0 <= idx < len(self.steps)):
+            return
+        dlg = ActionDialog(self, Action.from_dict(self.steps[idx]), store=self.store)
+        if dlg.run() == Gtk.ResponseType.OK:
+            d = dlg.result.to_dict()
+            d.setdefault("meta", {})["delay_ms"] = int(self.steps[idx].get("meta", {}).get("delay_ms", 80))
+            self.steps[idx] = d
+            self._rebuild_steps()
+        dlg.destroy()
+
+    def _on_del_step(self, _btn, idx: int) -> None:
+        if 0 <= idx < len(self.steps):
+            self.steps.pop(idx)
+            self._rebuild_steps()
+
+    def _on_response(self, _dialog, response_id):
+        if response_id == Gtk.ResponseType.OK:
+            name = self.name_entry.get_text().strip() or "未命名组合"
+            self.result = {"name": name, "steps": self.steps}
+
+
+def main(initial_page: str = "keys") -> int:
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+    GLib.set_prgname("sayall-linux")
+    GLib.set_application_name("SayAll-Linux")
+    app = SettingsApp(initial_page=initial_page)  # noqa: F841 (保持引用直到 Gtk.main 退出)
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
