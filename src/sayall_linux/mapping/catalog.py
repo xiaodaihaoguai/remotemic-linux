@@ -64,8 +64,8 @@ OPEN_APP_PRESETS: list[tuple[str, str]] = [
 
 def _open_app_label(name: str) -> str:
     if name and name[0].isascii() and name[0].isalnum():
-        return f"打开 {name}"
-    return f"打开{name}"
+        return f"启动 {name}"
+    return f"启动{name}"
 
 
 def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
@@ -76,7 +76,7 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
         CatalogItem("禁用（无动作）", "不执行任何动作", Action.disabled()),
         CatalogItem("自定义快捷键…", "输入或录制任意快捷键", None, "custom_shortcut"),
         CatalogItem("自定义应用…", "输入窗口类名 (WM_CLASS) 打开应用", None, "custom_app"),
-        CatalogItem("自定义常用语…", "输入任意文本并粘贴上屏", None, "custom_phrase"),
+        CatalogItem("自定义快捷短语…", "输入任意文本并粘贴上屏", None, "custom_phrase"),
     ]))
 
     # ── 基础按键 (对齐 Windows SayAll 基础按键组 + Linux 常用) ──────────
@@ -105,7 +105,7 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
         _sc("换行", "shift+Return", "Shift+Enter"),
         _sc("右键菜单", "shift+F10", "Shift+F10"),
         _sc("刷新", "F5", "F5"),
-        _sc("删除到行首", "ctrl+u", "Ctrl+U"),
+        _sc("删到行首", "ctrl+u", "Ctrl+U"),
         _sc("新建会话 / 窗口", "ctrl+n", "Ctrl+N"),
         _sc("新建标签页", "ctrl+t", "Ctrl+T"),
         _sc("关闭标签页", "ctrl+w", "Ctrl+W"),
@@ -116,7 +116,7 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
         _sc("全局搜索", "ctrl+shift+f", "Ctrl+Shift+F"),
         _sc("切换侧边栏", "ctrl+b", "Ctrl+B"),
         _sc("切换终端", "ctrl+grave", "Ctrl+`"),
-        _sc("切换全屏", "F11", "F11"),
+        _sc("全屏切换", "F11", "F11"),
         _sc("单词左移", "ctrl+Left", "Ctrl+←"),
         _sc("单词右移", "ctrl+Right", "Ctrl+→"),
         _sc("后退", "alt+Left", "Alt+←"),
@@ -164,20 +164,20 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
         _sys("向下滚动 (3 行)", "scroll_down", "滚轮向下"),
         _sys("向上翻页", "page_up", "可视区域 × 0.9 · 可按住连发"),
         _sys("向下翻页", "page_down", "可视区域 × 0.9 · 可按住连发"),
-        _sys("向上翻半页", "page_up_half", "可视区域 × 0.5 · 可按住连发"),
-        _sys("向下翻半页", "page_down_half", "可视区域 × 0.5 · 可按住连发"),
-        _sys("滚到顶部", "scroll_top", "跳到内容顶部"),
-        _sys("滚到底部", "scroll_bottom", "跳到内容底部"),
+        _sys("向上翻半屏", "page_up_half", "可视区域 × 0.5 · 可按住连发"),
+        _sys("向下翻半屏", "page_down_half", "可视区域 × 0.5 · 可按住连发"),
+        _sys("滚到最顶", "scroll_top", "跳到内容最顶部"),
+        _sys("滚到最底", "scroll_bottom", "跳到内容最底部"),
     ]))
 
     # ── 输入框与语音 ────────────────────────────────────────────────────
     groups.append(CatalogGroup("input", "输入框与语音", [
-        _sys("聚焦输入框", "focus_input", "按 App 的聚焦配置定位输入框"),
-        _sys("打开常用语轮盘", "phrases_wheel", "五向轮盘 · 单击中文 / 双击英文"),
+        _sys("定位输入框", "focus_input", "按 App 的聚焦配置定位输入框"),
+        _sys("打开快捷短语盘", "phrases_wheel", "五向轮盘 · 单击中文 / 双击英文"),
     ]))
 
     # ── 常用语 (来自当前常用语表) ───────────────────────────────────────
-    phrase_group = CatalogGroup("phrases", "常用语")
+    phrase_group = CatalogGroup("phrases", "快捷短语")
     if store is not None:
         for ph in store.phrases:
             zh = str(ph.get("zh", "")).strip()
@@ -186,12 +186,12 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
                 continue
             short = zh if len(zh) <= 12 else zh[:12] + "…"
             phrase_group.items.append(CatalogItem(
-                label=f"常用语：{short}", hint=en[:28],
+                label=f"快捷短语：{short}", hint=en[:28],
                 action=Action.phrase(zh, short)))
     groups.append(phrase_group)
 
-    # ── 打开应用 ────────────────────────────────────────────────────────
-    app_group = CatalogGroup("apps", "打开应用")
+    # ── 启动应用 ────────────────────────────────────────────────────────
+    app_group = CatalogGroup("apps", "启动应用")
     for name, wm in OPEN_APP_PRESETS:
         app_group.items.append(CatalogItem(
             label=_open_app_label(name), hint=wm, action=Action.app(wm, name)))

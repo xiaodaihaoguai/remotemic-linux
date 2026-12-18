@@ -159,7 +159,7 @@ def main() -> int:
                 failures.append(f"{where}: 打开应用缺少 WM_CLASS")
         elif act.kind == "phrase":
             if not str(act.value or "").strip():
-                failures.append(f"{where}: 常用语为空")
+                failures.append(f"{where}: 快捷短语为空")
         elif act.kind == "macro":
             steps = act.value or []
             if not steps:
@@ -209,9 +209,10 @@ def main() -> int:
         for f in failures[:20]:
             print("      - " + f)
 
-    # 音量键当前行为检查 (用全新预设仓库, 不受用户自定义 profiles.yaml 影响)
+    # 全新预设仓库 (不读用户 profiles.yaml, 用于校验内置默认值)
     _fresh = ProfileStore(Path(tempfile.mkdtemp()) / "profiles.yaml")
     _fresh.load(presets=build_presets())
+    # 音量键当前行为检查 (全新预设仓库)
     z = _fresh.profiles.get("zcode")
     zvol = z.keys.get("volume_up", {}) if z else {}
     zvol_d = z.keys.get("volume_down", {}) if z else {}
@@ -231,7 +232,7 @@ def main() -> int:
           and any(it.action and it.action.value == "cycle_next_app"
                   for it in (ai_grp.items if ai_grp else [])),
           "动作目录含「AI 工具切换」分类 (切换下一个/上一个 AI 工具)", str(ai_labels))
-    default_tools = store.enabled_ai_tools()
+    default_tools = _fresh.enabled_ai_tools()   # 用全新预设, 不受用户自定义清单影响
     default_classes = [t["cls"] for t in default_tools]
     check(all(c in default_classes for c in ("zcode", "qoder-cn-ide", "code", "cherrystudio"))
           and len(default_tools) >= 6,

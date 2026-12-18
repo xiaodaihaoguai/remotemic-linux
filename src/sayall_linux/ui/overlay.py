@@ -495,7 +495,7 @@ class Overlays:
 
     # ── 常用语五向轮盘 ───────────────────────────────────────────────────
     def _draw_phrases(self, cr, w: int, h: int) -> None:
-        _text(cr, "常用语", w / 2.0, 34, w - 60, 17, TEXT, bold=True)
+        _text(cr, "快捷短语", w / 2.0, 34, w - 60, 17, TEXT, bold=True)
         _text(cr, "方向键 / OK 选择 · 单击=中文 · 双击=英文 · 返回关闭",
               w / 2.0, 62, w - 60, 9.5, MUTED)
 

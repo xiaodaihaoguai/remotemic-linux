@@ -29,16 +29,16 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "mute": ("系统静音", "XF86AudioMute"),
     "page_up": ("向上翻页", "Prior"),
     "page_down": ("向下翻页", "Next"),
-    "page_up_half": ("向上翻半页", "Prior"),
-    "page_down_half": ("向下翻半页", "Next"),
+    "page_up_half": ("向上翻半屏", "Prior"),
+    "page_down_half": ("向下翻半屏", "Next"),
     "scroll_up": ("向上滚动 (3 行)", "__scroll_up__"),
     "scroll_down": ("向下滚动 (3 行)", "__scroll_down__"),
-    "scroll_top": ("跳到顶部", "Home"),
-    "scroll_bottom": ("跳到底部", "End"),
+    "scroll_top": ("跳到最顶", "Home"),
+    "scroll_bottom": ("跳到最底", "End"),
     "tab_prev": ("上一个标签页", "ctrl+shift+Tab"),
     "tab_next": ("下一个标签页", "ctrl+Tab"),
     "esc": ("Esc (取消/停止)", "Escape"),
-    "delete_to_line_start": ("删除到行首", "ctrl+u"),
+    "delete_to_line_start": ("删到行首", "ctrl+u"),
     "show_desktop": ("显示桌面", "super+d"),
     "alt_tab": ("切换应用", "alt+Tab"),
     "alt_tab_prev": ("Alt+Tab 反向", "shift+alt+Tab"),
@@ -46,9 +46,9 @@ SYSTEM_ACTIONS: dict[str, tuple[str, str]] = {
     "media_play_pause": ("播放 / 暂停", "XF86AudioPlay"),
     "media_prev": ("上一曲", "XF86AudioPrev"),
     "media_next": ("下一曲", "XF86AudioNext"),
-    "phrases_wheel": ("打开常用语轮盘", "__phrases_wheel__"),
+    "phrases_wheel": ("打开快捷短语盘", "__phrases_wheel__"),
     "app_switcher": ("快速切换应用", "__app_switcher__"),
-    "focus_input": ("聚焦输入框", "__focus_input__"),
+    "focus_input": ("定位输入框", "__focus_input__"),
     "cycle_next_app": ("切换下一个 AI 工具", "__cycle_next_app__"),
     "cycle_prev_app": ("切换上一个 AI 工具", "__cycle_prev_app__"),
 }
@@ -127,7 +127,7 @@ class Action:
         if self.kind == "mouse":
             return "切换鼠标模式"
         if self.kind == "phrase":
-            return f"常用语: {self.meta.get('name') or str(self.value)[:10]}"
+            return f"快捷短语: {self.meta.get('name') or str(self.value)[:10]}"
         if self.kind == "macro":
             return f"组合: {self.meta.get('name') or len(self.value or [])}"
         return "无动作"

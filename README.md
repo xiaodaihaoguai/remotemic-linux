@@ -1,4 +1,6 @@
-# SayAll-Linux (RC003)
+# 遥控麦 Linux (RemoteMic-Linux)
+
+小米蓝牙语音遥控器 2 Pro (RC003) 的 Linux 语音输入与按键映射工具。
 
 Ubuntu 22.04 (X11) 上的小米蓝牙语音遥控器 2 Pro (RC003) 语音输入与按键映射守护进程 + 设置界面。
 

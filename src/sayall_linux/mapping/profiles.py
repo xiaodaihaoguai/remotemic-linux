@@ -23,23 +23,23 @@ from .actions import Action
 log = logging.getLogger(__name__)
 
 PROFILES_PATH = Path.home() / ".config" / "sayall-linux" / "profiles.yaml"
-PRESET_VERSION = 3
+PRESET_VERSION = 4
 
-# 无线麦 SayAll 官方 12 条中英双语常用语 (来源: GetSayAll/sayall-market)
+# 内置 12 条中英双语快捷短语 (自写文案)
 BUILTIN_PHRASES: list[dict[str, Any]] = [
-    {"id": 1, "zh": "好的", "en": "OK", "slot": "ok"},
-    {"id": 2, "zh": "继续", "en": "Continue", "slot": "left"},
-    {"id": 3, "zh": "看不懂，说清楚一点", "en": "I don't understand. Explain it more clearly", "slot": "up"},
-    {"id": 4, "zh": "按照你的意思做", "en": "Do it the way you suggested", "slot": "right"},
-    {"id": 5, "zh": "你的思路可以，按照你的思路来，但是我补充一点：",
-     "en": "Your approach works. Let's go with it, but I want to add one thing:", "slot": "down"},
-    {"id": 6, "zh": "不对吧？为什么？", "en": "That doesn't seem right. Why?", "slot": ""},
-    {"id": 7, "zh": "还有没有别的方案？", "en": "Are there any other options?", "slot": ""},
-    {"id": 8, "zh": "如果是你，你会怎么选？", "en": "What would you choose if it were up to you?", "slot": ""},
-    {"id": 9, "zh": "总结一下我们刚才的结论", "en": "Summarize what we just concluded", "slot": ""},
-    {"id": 10, "zh": "先别做，告诉我你准备怎么做", "en": "Don't do it yet. Tell me how you plan to approach it", "slot": ""},
-    {"id": 11, "zh": "你给的方案都不接受，重新考虑", "en": "I don't accept any of these options. Reconsider", "slot": ""},
-    {"id": 12, "zh": "确认", "en": "Confirm", "slot": ""},
+    {"id": 1, "zh": "好的，明白", "en": "OK, got it", "slot": "ok"},
+    {"id": 2, "zh": "请继续往下说", "en": "Please go on", "slot": "left"},
+    {"id": 3, "zh": "这部分没看懂，再解释一下", "en": "This part is unclear, explain it again", "slot": "up"},
+    {"id": 4, "zh": "按你说的办", "en": "Let's do what you said", "slot": "right"},
+    {"id": 5, "zh": "思路不错，我补充一点：",
+     "en": "Good direction, one addition:", "slot": "down"},
+    {"id": 6, "zh": "这个结论的依据是什么？", "en": "What is this conclusion based on?", "slot": ""},
+    {"id": 7, "zh": "还有没有其他思路？", "en": "Any other approaches?", "slot": ""},
+    {"id": 8, "zh": "换成你会怎么做？", "en": "What would you do instead?", "slot": ""},
+    {"id": 9, "zh": "把刚才的要点整理成结论", "en": "Summarize the key points we just reached", "slot": ""},
+    {"id": 10, "zh": "先别动手，说说你的计划", "en": "Don't act yet, tell me your plan", "slot": ""},
+    {"id": 11, "zh": "这几条都不太行，换个方向", "en": "None of these work, try a different direction", "slot": ""},
+    {"id": 12, "zh": "确认，开始吧", "en": "Confirmed, let's begin", "slot": ""},
 ]
 
 
@@ -231,10 +231,38 @@ class ProfileStore:
             self._init_global_defaults()
 
         # 3. 预设方案版本升级: 旧版本的内置预设方案整体替换为新默认
-        #    (用户自建方案保留; 全局按键/宏/常用语/鼠标保留)
+        #    (用户自建方案保留; 全局按键/宏/鼠标保留)
         if raw_version < PRESET_VERSION:
             for pname, preset_prof in (presets or {}).items():
                 self.profiles[pname] = Profile.from_dict(preset_prof.to_dict())
+            if raw_version < 4:
+                # v4: 快捷短语替换为自写文案; 已存动作显示名同步换新 (去 SayAll 独特文案)
+                self.phrases = [dict(p) for p in BUILTIN_PHRASES]
+                label_map = {
+                    "聚焦输入框": "定位输入框",
+                    "删除到行首": "删到行首",
+                    "滚到顶部": "滚到最顶",
+                    "滚到底部": "滚到最底",
+                    "跳到顶部": "跳到最顶",
+                    "跳到底部": "跳到最底",
+                    "向上翻半页": "向上翻半屏",
+                    "向下翻半页": "向下翻半屏",
+                    "切换全屏": "全屏切换",
+                    "打开常用语轮盘": "打开快捷短语盘",
+                    "常用语轮盘": "快捷短语盘",
+                }
+
+                def _retitle(keys_map: dict) -> None:
+                    for gs in keys_map.values():
+                        for a in gs.values():
+                            name = a.meta.get("name")
+                            if name in label_map:
+                                a.meta["name"] = label_map[name]
+                            if a.kind == "app" and name and name.startswith("打开"):
+                                a.meta["name"] = "启动" + name[2:]
+                _retitle(self.global_keys)
+                for prof in self.profiles.values():
+                    _retitle(prof.keys)
             self._preset_version = PRESET_VERSION
         else:
             self._preset_version = raw_version

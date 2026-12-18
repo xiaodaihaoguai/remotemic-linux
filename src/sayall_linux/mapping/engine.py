@@ -1,6 +1,6 @@
 """映射引擎 — 手势 -> 动作的路由中枢。
 
-链路: HIDListener 手势事件 -> 浮层拦截(常用语轮盘/应用切换器) -> 鼠标模式拦截
+链路: HIDListener 手势事件 -> 浮层拦截(快捷短语盘/应用切换器) -> 鼠标模式拦截
       -> ProfileStore 解析 -> ActionExecutor 执行。
 同时负责焦点窗口轮询与 profiles.yaml 热加载 (无 fork, 空闲 CPU <0.1%)。
 """
@@ -206,7 +206,7 @@ class MappingEngine:
                 slots[slot] = {"zh": str(ph.get("zh", "")), "en": str(ph.get("en", ""))}
         self.overlay_mode = "phrases"
         self.overlays.show_phrases(slots)
-        log.info("常用语轮盘打开 (槽位: %s)", ", ".join(sorted(slots)) or "空")
+        log.info("快捷短语盘打开 (槽位: %s)", ", ".join(sorted(slots)) or "空")
 
     # ── 浮层: 应用切换器 / AI 工具一键轮换 ───────────────────────────────
     def _enabled_ai_tools(self) -> list[dict]:
@@ -399,9 +399,9 @@ class MappingEngine:
                     else:
                         text = str(phrase.get("zh") or phrase.get("en") or "")
                     if text:
-                        usage.record_key_press(logical, f"常用语: {text[:12]}")
+                        usage.record_key_press(logical, f"快捷短语: {text[:12]}")
                         await asyncio.to_thread(x11_injector.paste_text, text)
-                        log.info("常用语上屏 (%s): %s", logical, text[:24])
+                        log.info("快捷短语上屏 (%s): %s", logical, text[:24])
             return
         if gesture in ("press", "long_press_start"):
             if logical in ("back", "home", "menu"):
@@ -569,12 +569,12 @@ class MappingEngine:
         wm = self.active_window or x11_injector.active_window_class()
         prof = self.focus_scroll.get(wm)
         if prof is not None and prof.focus_mode == "open_only":
-            log.info("聚焦输入框: %s 配置为「只打开 App」, 跳过聚焦", prof.name or prof.cls)
+            log.info("定位输入框: %s 配置为「只打开 App」, 跳过聚焦", prof.name or prof.cls)
             return
         if (prof is not None and prof.focus_mode == "shortcut"
                 and prof.focus_shortcut):
             await asyncio.to_thread(x11_injector.send_keys, prof.focus_shortcut)
-            log.info("聚焦输入框: 发送 %s 的聚焦快捷键 %s",
+            log.info("定位输入框: 发送 %s 的聚焦快捷键 %s",
                      prof.name or prof.cls, prof.focus_shortcut)
             return
         if prof is not None and prof.focus_point:
@@ -583,13 +583,13 @@ class MappingEngine:
         else:
             builtin = builtin_focus_point(wm)
             if builtin is None:
-                log.info("聚焦输入框: %s 未学习输入框位置 (可在「聚焦与翻页」学习)",
+                log.info("定位输入框: %s 未学习输入框位置 (可在「焦点与滚动」学习)",
                          wm or "?")
                 return
             rx, ry = builtin
             src = "内置预设"
         ok = await asyncio.to_thread(x11_injector.click_window_point, rx, ry)
-        log.info("聚焦输入框: 点击 (%.2f, %.2f) [%s] %s (%s)", rx, ry, src,
+        log.info("定位输入框: 点击 (%.2f, %.2f) [%s] %s (%s)", rx, ry, src,
                  "成功" if ok else "失败", wm or "?")
 
     async def scroll_page(self, direction: str, kind: str = "page") -> None:

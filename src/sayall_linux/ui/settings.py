@@ -1,8 +1,8 @@
-"""SayAll-Linux 主设置界面 — 1:1 对标无线麦 SayAll 2.0.9 的深色视觉布局。
+"""遥控麦 Linux 主设置界面 — 深色视觉布局。
 
 专注 小米蓝牙语音遥控器 2 Pro (RC003)。
-页面: 按键映射 / 聚焦与翻页 / 组合动作 / 键位方案 / 常用语 / 鼠标模式 /
-      连接与语音(含豆包 20h 额度实时进度与 API 配置) / 回眸 / 设置 / 个人中心
+页面: 按键映射 / 焦点与滚动 / 组合动作 / 键位方案 / 快捷短语 / 鼠标模式 /
+      连接与语音(含豆包 20h 额度实时进度与 API 配置) / 语音记录 / 设置 / 个人中心
 """
 from __future__ import annotations
 
@@ -340,7 +340,7 @@ class SettingsApp:
 
     # ── 窗口框架 ─────────────────────────────────────────────────────────
     def _build_ui(self) -> None:
-        self.win = Gtk.Window(title="SayAll-Linux · 设置")
+        self.win = Gtk.Window(title="遥控麦 · 设置")
         self.win.set_default_size(1380, 900)
         self.win.set_size_request(1180, 760)
         self.win.connect("destroy", Gtk.main_quit)
@@ -359,14 +359,14 @@ class SettingsApp:
         self.stack.set_transition_duration(120)
         pages = [
             ("keys", "按键映射", self._build_keys_page),
-            ("scroll", "聚焦与翻页", self._build_scroll_page),
+            ("scroll", "焦点与滚动", self._build_scroll_page),
             ("macros", "组合动作", self._build_macros_page),
             ("profiles", "键位方案", self._build_profiles_page),
             ("ai_tools", "AI 工具切换", self._build_ai_tools_page),
-            ("phrases", "常用语", self._build_phrases_page),
+            ("phrases", "快捷短语", self._build_phrases_page),
             ("mouse", "鼠标模式", self._build_mouse_page),
             ("conn", "连接与语音", self._build_conn_page),
-            ("history", "回眸", self._build_history_page),
+            ("history", "语音记录", self._build_history_page),
             ("settings", "设置", self._build_settings_page),
             ("center", "个人中心", self._build_center_page),
         ]
@@ -407,10 +407,10 @@ class SettingsApp:
             except Exception:  # noqa: BLE001
                 pass
         title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        t = Gtk.Label(label="SayAll-Linux")
+        t = Gtk.Label(label="遥控麦")
         t.get_style_context().add_class("sidebar-title")
         t.set_xalign(0.0)
-        s = Gtk.Label(label="2.0 · RC003 专版")
+        s = Gtk.Label(label="Linux · RC003 专版")
         s.get_style_context().add_class("sidebar-sub")
         s.set_xalign(0.0)
         title_box.pack_start(t, False, False, 0)
@@ -420,14 +420,14 @@ class SettingsApp:
 
         nav_items = [
             ("keys", "⌨  按键映射"),
-            ("scroll", "⇅  聚焦与翻页"),
+            ("scroll", "⇅  焦点与滚动"),
             ("macros", "☰  组合动作"),
             ("profiles", "▤  键位方案"),
             ("ai_tools", "⇄  AI 工具切换"),
-            ("phrases", "❝  常用语"),
+            ("phrases", "❝  快捷短语"),
             ("mouse", "◈  鼠标模式"),
             ("conn", "🔗  连接与语音"),
-            ("history", "◔  回眸"),
+            ("history", "◔  语音记录"),
             ("settings", "⚙  设置"),
         ]
         for key, label in nav_items:
@@ -1060,7 +1060,7 @@ class SettingsApp:
             hint = Gtk.Label()
             hint.set_markup(
                 "<span foreground='#7b818a'>学习：切换到目标 App，把鼠标移到它的输入框上（无需点击），"
-                "5 秒倒计时结束后自动记录该位置。执行「聚焦输入框」时会在该位置点击以聚焦输入框，"
+                "5 秒倒计时结束后自动记录该位置。执行「定位输入框」时会在该位置点击以聚焦输入框，"
                 "不读取输入内容；窗口移动/缩放后按相对位置换算。</span>")
             hint.set_xalign(0.0)
             hint.set_line_wrap(True)
@@ -1085,7 +1085,7 @@ class SettingsApp:
             card.pack_start(brow, False, False, 0)
             hint = Gtk.Label()
             hint.set_markup(
-                "<span foreground='#7b818a'>执行「聚焦输入框」时会先激活该 App 再发送这个快捷键。</span>")
+                "<span foreground='#7b818a'>执行「定位输入框」时会先激活该 App 再发送这个快捷键。</span>")
             hint.set_xalign(0.0)
             hint.set_line_wrap(True)
             card.pack_start(hint, False, False, 0)
@@ -1151,7 +1151,7 @@ class SettingsApp:
         card.pack_start(srow2, False, False, 0)
         shint = Gtk.Label()
         shint.set_markup(
-            "<span foreground='#7b818a'>翻页动作（向上/向下翻页 0.9 屏、向上/向下翻半页 0.5 屏、"
+            "<span foreground='#7b818a'>翻页动作（向上/向下翻页 0.9 屏、向上/向下翻半屏 0.5 屏、"
             "向上/向下滚动 3 行、跳到顶部/底部）按当前前台 App 的滚动区域执行：滚轮路径不移动键盘焦点，"
             "完成后恢复指针；按住可连发（滚动/整页/半页），跳到顶部/底部不连发。"
             "学习滚动区域：把鼠标移到该 App 的内容区，倒计时结束自动记录。</span>")
@@ -1338,7 +1338,7 @@ class SettingsApp:
             transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.YES_NO,
             text=f"删除「{prof.name or cls}」的设置？")
-        dialog.format_secondary_text("只会删除 SayAll-Linux 里针对这个 App 的设置（输入框学习记录、聚焦快捷键、滚动区域），不会卸载或改动 App 本身。")
+        dialog.format_secondary_text("只会删除遥控麦里针对这个 App 的设置（输入框学习记录、聚焦快捷键、滚动区域），不会卸载或改动 App 本身。")
         if dialog.run() == Gtk.ResponseType.YES:
             self.fs_store.remove(cls)
             self.fs_store.save()
@@ -1619,7 +1619,7 @@ class SettingsApp:
         header.pack_end(btn_new, False, False, 0)
         btn_import = Gtk.Button(label="导入 .sayall…")
         btn_import.set_valign(Gtk.Align.CENTER)
-        btn_import.set_tooltip_text("导入无线麦 SayAll 方案文件 (sayall-transfer 1.0)，自动转换为 Linux 快捷键")
+        btn_import.set_tooltip_text("导入 .sayall 方案文件 (兼容无线麦 SayAll 导出格式)，自动转换为 Linux 快捷键")
         btn_import.connect("clicked", self._on_import_sayall)
         header.pack_end(btn_import, False, False, 6)
         page.pack_start(header, False, False, 0)
@@ -1687,7 +1687,7 @@ class SettingsApp:
         chooser.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
                             Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
         filt = Gtk.FileFilter()
-        filt.set_name("SayAll 方案 (*.sayall)")
+        filt.set_name("方案文件 (*.sayall)")
         filt.add_pattern("*.sayall")
         chooser.add_filter(filt)
         if chooser.run() == Gtk.ResponseType.OK:
@@ -2018,13 +2018,13 @@ class SettingsApp:
         self._rebuild_ai_tools_page()
         self._ai_tools_set_msg(f"已添加自定义工具「{tool['name']}」({tool['cls']})，立即生效")
 
-    # ── 页 5: 常用语 ─────────────────────────────────────────────────────
+    # ── 页 5: 快捷短语 ──────────────────────────────────────────────────
     def _build_phrases_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.set_margin_top(14)
         page.set_margin_start(18)
         page.set_margin_end(18)
-        page.pack_start(_heading("常用语", "内置 12 条中英双语常用语（对标 SayAll）· 可在按键映射中绑定「输入常用语」动作"), False, False, 0)
+        page.pack_start(_heading("快捷短语", "内置 12 条中英双语快捷短语 · 可在按键映射中绑定「输入快捷短语」动作"), False, False, 0)
         self.phrases_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         page.pack_start(_scrolled(self.phrases_box), True, True, 0)
         return page
@@ -2073,7 +2073,7 @@ class SettingsApp:
         if idx >= len(self.store.phrases):
             return
         ph = self.store.phrases[idx]
-        dialog = Gtk.Dialog(title="编辑常用语", transient_for=self.win, modal=True)
+        dialog = Gtk.Dialog(title="编辑快捷短语", transient_for=self.win, modal=True)
         dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
                            Gtk.STOCK_OK, Gtk.ResponseType.OK)
         dialog.set_default_size(520, 220)
@@ -2406,7 +2406,7 @@ class SettingsApp:
         audio_card.pack_start(self.audio_status_lbl, False, False, 0)
 
         vm_row = Gtk.Box(spacing=10)
-        vm_lbl = Gtk.Label(label="输出到虚拟麦克风 SayAll_Mic（可选，供第三方听写/录音软件选择）")
+        vm_lbl = Gtk.Label(label="输出到虚拟麦克风 RemoteMic（可选，供第三方听写/录音软件选择）")
         vm_lbl.set_xalign(0.0)
         vm_row.pack_start(vm_lbl, True, True, 0)
         self.vmic_switch = Gtk.Switch()
@@ -2416,7 +2416,7 @@ class SettingsApp:
         audio_card.pack_start(vm_row, False, False, 0)
         vm_hint = Gtk.Label()
         vm_hint.set_markup(
-            "<span foreground='#7b818a'>开启后语音会同时写入 PulseAudio 源「SayAll_Mic」，"
+            "<span foreground='#7b818a'>开启后语音会同时写入 PulseAudio 源「RemoteMic」，"
             "在第三方软件中选择该麦克风即可；不修改系统默认输入/输出设备。修改后后台 3 秒内热生效。</span>")
         vm_hint.set_xalign(0.0)
         vm_hint.set_line_wrap(True)
@@ -2510,9 +2510,9 @@ class SettingsApp:
         raw["audio"] = audio
         save_config(raw)
         self.audio_status_lbl.set_text(
-            "虚拟麦克风 SayAll_Mic 已开启（后台 3 秒内自动生效，第三方软件选择该麦克风）"
+            "虚拟麦克风 RemoteMic 已开启（后台 3 秒内自动生效，第三方软件选择该麦克风）"
             if state else
-            "虚拟麦克风 SayAll_Mic 已关闭 · 音频状态: 内置直出（不修改系统默认设备）")
+            "虚拟麦克风 RemoteMic 已关闭 · 音频状态: 内置直出（不修改系统默认设备）")
         return False
 
     def _on_fallback_changed(self, _switch, state: bool) -> bool:
@@ -2600,15 +2600,15 @@ class SettingsApp:
                 chain = "本地 SenseVoice (离线)"
             self.stt_chain_lbl.set_text(f"当前链路: {chain}")
 
-    # ── 页 8: 回眸 (本地转写文字历史 + 只读 MCP) ────────────────────────
+    # ── 页 8: 语音记录 (本地转写文字历史 + 只读 MCP) ───────────────────
     def _build_history_page(self) -> Gtk.Widget:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.set_margin_top(14)
         page.set_margin_start(18)
         page.set_margin_end(18)
         page.pack_start(_heading(
-            "回眸",
-            "把通过 SayAll-Linux 输入的最终文字保存在本机（默认关闭），并可通过只读 MCP 授权给 AI 客户端"),
+            "语音记录",
+            "把通过遥控器输入的最终文字保存在本机（默认关闭），并可通过只读 MCP 授权给 AI 客户端"),
             False, False, 0)
 
         ctrl = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -2616,7 +2616,7 @@ class SettingsApp:
         cfg = load_config()
 
         row1 = Gtk.Box(spacing=10)
-        l1 = Gtk.Label(label="开启回眸（保存最终转写文字到本机 SQLite，不保存音频）")
+        l1 = Gtk.Label(label="开启语音记录（保存最终转写文字到本机 SQLite，不保存音频）")
         l1.set_xalign(0.0)
         row1.pack_start(l1, True, True, 0)
         self.history_switch = Gtk.Switch()
@@ -2647,7 +2647,7 @@ class SettingsApp:
         ctrl.pack_start(mcp_hint, False, False, 0)
 
         row3 = Gtk.Box(spacing=10)
-        btn_clear = Gtk.Button(label="清空回眸历史")
+        btn_clear = Gtk.Button(label="清空语音记录")
         btn_clear.get_style_context().add_class("danger")
         btn_clear.connect("clicked", self._on_clear_history)
         row3.pack_start(btn_clear, False, False, 0)
@@ -2684,13 +2684,13 @@ class SettingsApp:
         from ..history import store as history_store
         dialog = Gtk.MessageDialog(
             transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,
-            buttons=Gtk.ButtonsType.YES_NO, text="确定清空回眸历史吗？")
+            buttons=Gtk.ButtonsType.YES_NO, text="确定清空语音记录吗？")
         dialog.format_secondary_text("本机保存的全部转写文字记录将被删除，无法恢复（不会删除音频，因为从不保存音频）。")
         resp = dialog.run()
         dialog.destroy()
         if resp == Gtk.ResponseType.YES:
             history_store.clear_transcripts()
-            self.history_status.set_text("已清空回眸历史")
+            self.history_status.set_text("已清空语音记录")
             self._refresh_history_page()
 
     def _refresh_history_page(self) -> None:
@@ -2702,7 +2702,7 @@ class SettingsApp:
         enabled = bool(cfg.history.get("enabled", False))
         if not enabled:
             lbl = Gtk.Label(
-                label="回眸当前关闭。开启后，通过遥控器语音输入的最终文字会保存在本机 "
+                label="语音记录当前关闭。开启后，通过遥控器语音输入的最终文字会保存在本机 "
                       "~/.local/share/sayall-linux/transcripts.sqlite（只存文字/时间/应用/时长，不存音频）。")
             lbl.get_style_context().add_class("hint")
             lbl.set_xalign(0.0)
@@ -2712,7 +2712,7 @@ class SettingsApp:
             return
         items = history_store.list_transcripts(limit=100)
         if not items:
-            lbl = Gtk.Label(label="还没有回眸记录。开启后按住遥控器语音键说一句话，松手上屏后就会出现在这里。")
+            lbl = Gtk.Label(label="还没有语音记录。开启后按住遥控器语音键说一句话，松手上屏后就会出现在这里。")
             lbl.get_style_context().add_class("hint")
             lbl.set_xalign(0.0)
             self.history_box.pack_start(lbl, False, False, 0)
@@ -2764,7 +2764,7 @@ class SettingsApp:
                 pass
         info_txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         nm = Gtk.Label()
-        nm.set_markup("<b>SayAll-Linux</b>")
+        nm.set_markup("<b>遥控麦 Linux</b>")
         nm.get_style_context().add_class("big-title")
         nm.set_xalign(0.0)
         ds = Gtk.Label(label="让语音触手可及 · 小米蓝牙语音遥控器 2 Pro (RC003) 专版")
@@ -2880,7 +2880,7 @@ class SettingsApp:
         desc.set_markup(
             "<span foreground='#8b919a'>小米蓝牙语音遥控器 2 Pro (RC003) Ubuntu 一体化语音桥接守护进程："
             "BLE ATVV 语音直采 → 本地/豆包语音转写 → 窗口感知粘贴上屏；13 键可编程映射、"
-            "App 专属方案自动切换、组合动作、常用语、鼠标模式；对标无线麦 SayAll.app 全功能。"
+            "App 专属方案自动切换、组合动作、快捷短语、鼠标模式；遥控器语音输入与按键映射全功能。"
             "语音不从系统麦克风读取，不修改任何 PulseAudio 默认设备。</span>")
         desc.set_xalign(0.0)
         desc.set_line_wrap(True)
@@ -3169,10 +3169,10 @@ class SettingsApp:
 
 # ── 动作编辑对话框 ────────────────────────────────────────────────────────
 class ActionDialog(Gtk.Dialog):
-    """动作选择器: 按功能命名的动作清单 (对标 SayAll 原版动作选择)。
+    """动作选择器: 按功能命名的动作清单。
 
     支持分类筛选、关键词搜索、单击即应用; 保留「自定义快捷键(可录制) /
-    自定义应用 / 自定义常用语」入口。
+    自定义应用 / 自定义快捷短语」入口。
     """
 
     def __init__(self, parent, current: Action | None, store: ProfileStore | None = None) -> None:
@@ -3205,7 +3205,7 @@ class ActionDialog(Gtk.Dialog):
 
         top_row = Gtk.Box(spacing=8)
         self.search_entry = Gtk.Entry()
-        self.search_entry.set_placeholder_text("搜索功能（如 查找 / 翻页 / 复制 / ZCode / 常用语）")
+        self.search_entry.set_placeholder_text("搜索功能（如 查找 / 翻页 / 复制 / ZCode / 快捷短语）")
         self.search_entry.connect("changed", lambda *_a: self._rebuild_list())
         top_row.pack_start(self.search_entry, True, True, 0)
         self.group_combo = Gtk.ComboBoxText()
@@ -3317,7 +3317,7 @@ class ActionDialog(Gtk.Dialog):
             self.special_btn_record.set_visible(False)
         elif self._special_kind == "custom_phrase":
             self.special_hint.set_markup(
-                "<span foreground='#b7bdc6'>自定义常用语：输入要粘贴上屏的文字。</span>")
+                "<span foreground='#b7bdc6'>自定义快捷短语：输入要粘贴上屏的文字。</span>")
             self.special_entry.set_placeholder_text("要输入的文字")
             self.special_btn_record.set_visible(False)
         if self._ok_btn is not None:
@@ -3490,7 +3490,7 @@ class MacroDialog(Gtk.Dialog):
 def main(initial_page: str = "keys") -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
     GLib.set_prgname("sayall-linux")
-    GLib.set_application_name("SayAll-Linux")
+    GLib.set_application_name("遥控麦 Linux")
     app = SettingsApp(initial_page=initial_page)  # noqa: F841 (保持引用直到 Gtk.main 退出)
     Gtk.main()
     return 0
