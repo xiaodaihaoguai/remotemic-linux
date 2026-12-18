@@ -1,11 +1,10 @@
 """图标资源与小米蓝牙遥控器 2 Pro (RC003) 实物图渲染。
 
-遥控器实物图来源: 无线麦 SayAll 开源仓库 (HD838A/remote-mic-app, GPL-3.0)
-`Resources/RC003-remote-photo.png` (1024x1536 透明底), 已裁剪透明边距存为
-`assets/rc003_remote.png` (362x1449)。下方 `_PHOTO_ANCHORS` 为实测 13 键像素锚点,
+遥控器实物图来源: 用户自拍的 RC003 遥控器照片 (透明底剪裁, 版权归用户),
+存为 `assets/rc003_remote.png`。下方 `_PHOTO_ANCHORS` 为实测 13 键像素锚点,
 用于按压高亮、点击命中与「按键映射」页的贝塞尔引线。
 
-应用图标由 Cairo 矢量绘制 (深色圆角 + 遥控器剪影 + 蓝色声波)。
+应用图标由 Cairo 矢量绘制 (深色圆角底 + 遥控器实物图)。
 """
 from __future__ import annotations
 
@@ -19,25 +18,32 @@ ICON_SVG_PATH = PROJECT_ROOT / "assets" / "sayall-linux.svg"
 ICON_PNG_PATH = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux.png"
 REMOTE_PHOTO_PATH = PROJECT_ROOT / "assets" / "rc003_remote.png"
 
-# 裁剪后的实物图尺寸
-PHOTO_W = 362.0
-PHOTO_H = 1449.0
+# 裁剪后的实物图尺寸 (运行时从 PNG 读取, 换图后自动适配)
+PHOTO_W = 512.0
+PHOTO_H = 1836.0
+
+
+def photo_size() -> tuple[float, float]:
+    surf = load_remote_surface()
+    if surf is not None:
+        return float(surf.get_width()), float(surf.get_height())
+    return PHOTO_W, PHOTO_H
 
 # 13 键在实物图上的像素锚点: key -> (cx, cy, rx, ry)
 _PHOTO_ANCHORS: dict[str, tuple[float, float, float, float]] = {
-    "power": (89.0, 89.5, 42.0, 42.0),
-    "voice": (272.5, 90.0, 42.0, 42.0),
-    "ok": (181.0, 306.0, 72.0, 72.0),
-    "up": (181.0, 200.0, 52.0, 46.0),
-    "down": (181.0, 412.0, 52.0, 46.0),
-    "left": (76.0, 306.0, 46.0, 52.0),
-    "right": (286.0, 306.0, 46.0, 52.0),
-    "back": (107.5, 522.5, 60.0, 60.0),
-    "volume_up": (253.5, 527.0, 60.0, 62.0),
-    "volume_down": (253.5, 652.0, 60.0, 62.0),
-    "home": (107.5, 656.0, 60.0, 60.0),
-    "menu": (108.0, 790.5, 60.0, 60.0),
-    "tv": (253.0, 791.5, 60.0, 60.0),
+    "power": (125.9, 113.4, 59.4, 53.2),
+    "voice": (385.4, 114.0, 59.4, 53.2),
+    "ok": (256.0, 387.7, 101.8, 91.2),
+    "up": (256.0, 253.4, 73.5, 58.3),
+    "down": (256.0, 522.0, 73.5, 58.3),
+    "left": (107.5, 387.7, 65.1, 65.9),
+    "right": (404.5, 387.7, 65.1, 65.9),
+    "back": (152.0, 662.0, 84.9, 76.0),
+    "volume_up": (358.5, 667.8, 84.9, 78.6),
+    "volume_down": (358.5, 826.1, 84.9, 78.6),
+    "home": (152.0, 831.2, 84.9, 76.0),
+    "menu": (152.8, 1001.6, 84.9, 76.0),
+    "tv": (357.8, 1002.9, 84.9, 76.0),
 }
 
 _remote_surface_cache: cairo.ImageSurface | None = None
@@ -83,10 +89,11 @@ def render_app_icon_png(path: Path = ICON_PNG_PATH, size: int = 256) -> Path:
 
     photo = load_remote_surface()
     if photo is not None:
+        ph_w, ph_h = photo_size()
         target_h = 224.0
-        scale = target_h / PHOTO_H
-        dw = PHOTO_W * scale
-        dh = PHOTO_H * scale
+        scale = target_h / ph_h
+        dw = ph_w * scale
+        dh = ph_h * scale
         x0 = 128.0 - dw / 2.0
         y0 = 128.0 - dh / 2.0
         # 投影
@@ -161,9 +168,10 @@ def draw_rc003_remote(
     返回 dict[logical_key] = (cx, cy, rx, ry) — 绝对坐标, 用于点击命中与连线。
     """
     surf = load_remote_surface()
-    scale = min(width / PHOTO_W, height / PHOTO_H)
-    dw = PHOTO_W * scale
-    dh = PHOTO_H * scale
+    ph_w, ph_h = photo_size()
+    scale = min(width / ph_w, height / ph_h)
+    dw = ph_w * scale
+    dh = ph_h * scale
     x0 = cx - dw / 2.0
     y0 = cy - dh / 2.0
 
