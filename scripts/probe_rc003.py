@@ -8,7 +8,7 @@
   keys            列出 /dev/input 设备并交互式采集 13 个物理按键
 
 协议常量来源 (参考实现, 均 GPL-3.0 / 公开资料):
-  - ATVV 服务 UUID / 握手 / ADPCM 解码: 开源参考实现 HD838A/remote-mic-app (GPL-3.0)
+  - ATVV 服务 UUID / 握手 / ADPCM 解码: HD838A/remote-mic-app (无线麦 SayAll 开源主仓)
   - 会话与看门狗细节: tokenzz-vip/RcHarness, nijez/open-voice-bridge
 
 用法示例:
@@ -63,7 +63,7 @@ _INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8]
 
 
 class IMAADPCMDecoder:
-    """与参考实现 (HD838A/remote-mic-app) 一致的 IMA ADPCM 解码器; 状态跨帧保持, sync 包重置。"""
+    """与 SayAll 参考实现一致的 IMA ADPCM 解码器; 状态跨帧保持, sync 包重置。"""
 
     def __init__(self) -> None:
         self.predictor = 0
