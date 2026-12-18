@@ -18,8 +18,9 @@ repository was written from scratch for Linux/X11.
 本项目是受 SayAll 启发的独立 Linux 实现，不是 SayAll 的官方移植，与 SayAll
 及其作者无隶属关系；未使用 SayAll 的源码、Logo、图标、截图与宣传文案。
 
-代码采用 MIT License（见 LICENSE）。协议为作者自行选择，与 SayAll 的
-GPL-3.0-only 无关（本项目未复用其 GPL 代码）。
+代码采用 **GPL-3.0-only**（见 LICENSE）。协议为作者自行选择——本项目未复用
+SayAll 的 GPL 代码，因此没有义务采用该协议；选择相同协议是出于对原作者开源
+立场的认同，也与 SayAll 的 GPL-3.0-only 保持一致。
 
 > 遥控器产品图片来自公开渠道，仅用于识别设备外观；如需完全排除素材风险，
 > 可用自己拍摄的设备照片替换 `assets/rc003_remote.png`。
