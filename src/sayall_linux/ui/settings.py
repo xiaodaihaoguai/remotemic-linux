@@ -1619,7 +1619,7 @@ class SettingsApp:
         header.pack_end(btn_new, False, False, 0)
         btn_import = Gtk.Button(label="导入 .sayall…")
         btn_import.set_valign(Gtk.Align.CENTER)
-        btn_import.set_tooltip_text("导入 .sayall 方案文件 (兼容无线麦 SayAll 导出格式)，自动转换为 Linux 快捷键")
+        btn_import.set_tooltip_text("导入 .sayall 方案文件 (兼容 .sayall 格式)，自动转换为 Linux 快捷键")
         btn_import.connect("clicked", self._on_import_sayall)
         header.pack_end(btn_import, False, False, 6)
         page.pack_start(header, False, False, 0)

@@ -35,8 +35,8 @@ CHILD_SOURCE = r'''
 import gi, json, sys, time
 gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, GLib
-GLib.set_prgname("sayallverify")
-Gdk.set_program_class("SayAllVerify")
+GLib.set_prgname("remotemicverify")
+Gdk.set_program_class("RemoteMicVerify")
 STATE = sys.argv[1]
 state = {"ready": False, "entry": "", "scroll": 0.0, "page": 0.0, "upper": 0.0,
          "click_root": None, "clicks": []}
@@ -46,7 +46,7 @@ def save():
             json.dump(state, f)
     except OSError:
         pass
-win = Gtk.Window(title="SayAllVerify")
+win = Gtk.Window(title="RemoteMicVerify")
 win.set_default_size(700, 520)
 win.move(220, 140)
 win.set_keep_above(True)
@@ -261,7 +261,7 @@ def main() -> int:
     from sayall_linux.mapping.actions import ActionExecutor
     from sayall_linux.mapping.engine import MappingEngine
 
-    tmpdir = Path(tempfile.mkdtemp(prefix="sayall_verify_"))
+    tmpdir = Path(tempfile.mkdtemp(prefix="remotemic_verify_"))
     child_py = tmpdir / "target.py"
     state_path = tmpdir / "state.json"
     child_py.write_text(CHILD_SOURCE, encoding="utf-8")
@@ -303,16 +303,16 @@ def main() -> int:
         check(bool(st.get("ready")), "测试窗口启动")
         # 找到并激活测试窗口
         wins = x11_injector.list_running_windows(include_icons=False)
-        cls_list = [w["cls"] for w in wins if "sayallverify" in w["cls"]]
+        cls_list = [w["cls"] for w in wins if "remotemicverify" in w["cls"]]
         check(bool(cls_list), "测试窗口 WM_CLASS 可见", str(cls_list))
-        ok_act = x11_injector.activate_window_by_class("sayallverify")
+        ok_act = x11_injector.activate_window_by_class("remotemicverify")
         info = None
         for _ in range(40):
             info = x11_injector.active_window_info()
-            if info and "sayallverify" in info.get("cls", ""):
+            if info and "remotemicverify" in info.get("cls", ""):
                 break
             time.sleep(0.05)
-        check(bool(info and "sayallverify" in info.get("cls", "") and ok_act),
+        check(bool(info and "remotemicverify" in info.get("cls", "") and ok_act),
               "activate_window_by_class 激活精确 WM_CLASS", str(info))
 
         if info:
@@ -360,7 +360,7 @@ def main() -> int:
                   "AI 工具轮换: 停用/重排自定义立即生效", str(labels2))
             engine.store.ai_tools = saved_tools
             # 确保测试窗口仍是前台
-            x11_injector.activate_window_by_class("sayallverify")
+            x11_injector.activate_window_by_class("remotemicverify")
             time.sleep(0.25)
 
             def scroll_val() -> dict:
@@ -457,7 +457,7 @@ def main() -> int:
             wap = x11_injector.window_at_pointer()
             subprocess.run(["xdotool", "mousemove", str(old_x), str(old_y)],
                            capture_output=True, timeout=3, env=env)
-            check(bool(wap and "sayallverify" in wap.get("cls", "")
+            check(bool(wap and "remotemicverify" in wap.get("cls", "")
                        and abs(wap["rx"] - 0.25) <= 0.03 and abs(wap["ry"] - 0.5) <= 0.03),
                   "window_at_pointer 返回正确窗口类与归一化坐标", str(wap))
 

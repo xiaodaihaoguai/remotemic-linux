@@ -186,7 +186,7 @@ class Daemon:
             self.vmic.teardown()
 
     async def run(self) -> None:
-        log.info("SayAll-Linux 守护进程启动 (device=%s)", self.config.address or "auto")
+        log.info("遥控麦 Linux 守护进程启动 (device=%s)", self.config.address or "auto")
         self._sync_virtual_mic()
         self._publish_status()
         tasks = [
@@ -229,7 +229,7 @@ def main() -> int:
     try:
         fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        log.error("另一个 SayAll-Linux 守护进程已在运行, 本实例退出")
+        log.error("另一个遥控麦 Linux 守护进程已在运行, 本实例退出")
         lock_file.close()
         return 0
     lock_file.write(str(os.getpid()))

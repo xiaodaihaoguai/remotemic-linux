@@ -1,4 +1,4 @@
-"""只读 stdio MCP Server — 回眸本地转写历史查询 (对标 GetSayAll/sayall-mcp v1)。
+"""只读 stdio MCP Server — 语音记录本地转写历史查询 (协议兼容 sayall-mcp)。
 
 用法 (由 MCP Host 如 Codex / Claude Desktop / Cursor 启动):
   <venv>/bin/sayall-linux mcp [--token <token>]
@@ -66,7 +66,7 @@ def call_tool(name: str, arguments: dict, token: str = "",
         enabled = en if enabled is None else enabled
         required_token = tok if required_token is None else required_token
     if not enabled:
-        raise RuntimeError("MCP 未启用：请在 SayAll-Linux 设置 → 回眸 中开启「本地 Agent 访问」")
+        raise RuntimeError("MCP 未启用：请在遥控麦 设置 → 语音记录 中开启「本地 Agent 访问」")
     if required_token and (token or os.environ.get("SAYALL_MCP_TOKEN", "")) != required_token:
         raise RuntimeError("MCP 令牌无效：请传入正确的 SAYALL_MCP_TOKEN / --token")
     args = arguments or {}
