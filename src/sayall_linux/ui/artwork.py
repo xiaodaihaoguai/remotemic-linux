@@ -17,6 +17,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ICON_SVG_PATH = PROJECT_ROOT / "assets" / "sayall-linux.svg"
 ICON_PNG_PATH = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux.png"
 REMOTE_PHOTO_PATH = PROJECT_ROOT / "assets" / "rc003_remote.png"
+# 应用图标用的渲染图 (官方渲染图去水印版); 不存在时回退到实拍照片
+RENDER_PHOTO_PATH = PROJECT_ROOT / "assets" / "rc003_render.png"
 
 # 裁剪后的实物图尺寸 (运行时从 PNG 读取, 换图后自动适配)
 PHOTO_W = 512.0
@@ -87,9 +89,10 @@ def render_app_icon_png(path: Path = ICON_PNG_PATH, size: int = 256) -> Path:
     cr.rectangle(14, 14, 228, 228)
     cr.fill()
 
-    photo = load_remote_surface()
+    photo = _icon_photo_surface()
     if photo is not None:
-        ph_w, ph_h = photo_size()
+        ph_w = float(photo.get_width())
+        ph_h = float(photo.get_height())
         target_h = 224.0
         scale = target_h / ph_h
         dw = ph_w * scale
@@ -102,7 +105,7 @@ def render_app_icon_png(path: Path = ICON_PNG_PATH, size: int = 256) -> Path:
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.48)
         cr.fill()
         cr.restore()
-        # 真实遥控器实物图
+        # 图标主体 (渲染图优先, 回退实拍照片)
         cr.save()
         cr.translate(x0, y0)
         cr.scale(scale, scale)
@@ -138,6 +141,28 @@ def render_app_icon_sizes(icons_root: Path | None = None) -> list[Path]:
         except Exception:  # noqa: BLE001
             continue
     return out
+
+
+_render_surface_cache: cairo.ImageSurface | None = None
+
+
+def load_render_surface() -> cairo.ImageSurface | None:
+    """加载渲染图 Cairo Surface (应用图标用, 缓存)。"""
+    global _render_surface_cache
+    if _render_surface_cache is not None:
+        return _render_surface_cache
+    if not RENDER_PHOTO_PATH.exists():
+        return None
+    try:
+        _render_surface_cache = cairo.ImageSurface.create_from_png(str(RENDER_PHOTO_PATH))
+        return _render_surface_cache
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _icon_photo_surface() -> cairo.ImageSurface | None:
+    """应用图标主体: 渲染图优先, 回退到实拍照片。"""
+    return load_render_surface() or load_remote_surface()
 
 
 def load_remote_surface() -> cairo.ImageSurface | None:
