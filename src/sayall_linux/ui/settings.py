@@ -19,6 +19,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
 
+from .. import __version__
 from ..config import CONFIG_PATH, load_config, save_config
 from ..constants import KEY_MAP
 from ..mapping.actions import SYSTEM_ACTIONS, Action
@@ -410,7 +411,7 @@ class SettingsApp:
         t = Gtk.Label(label="SayAll-Linux")
         t.get_style_context().add_class("sidebar-title")
         t.set_xalign(0.0)
-        s = Gtk.Label(label="2.0 · RC003 专版")
+        s = Gtk.Label(label=f"v{__version__} · RC003 专版")
         s.get_style_context().add_class("sidebar-sub")
         s.set_xalign(0.0)
         title_box.pack_start(t, False, False, 0)

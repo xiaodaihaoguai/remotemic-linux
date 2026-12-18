@@ -1,6 +1,8 @@
 """SayAll-Linux CLI: 守护进程、图形界面与诊断工具。"""
 from __future__ import annotations
 
+from . import __version__
+
 import argparse
 import sys
 
@@ -125,6 +127,7 @@ def _cmd_launcher(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="sayall-linux", description="RC003 语音桥接守护进程")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="cmd")
     p_run = sub.add_parser("run", help="启动后台守护进程")
     p_run.set_defaults(func=_cmd_run)

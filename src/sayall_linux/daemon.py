@@ -22,6 +22,7 @@ from .device.hid_listener import GestureConfig, HIDListener
 from .history import store as history_store
 from .mapping.engine import MappingEngine
 from .platform import x11_injector
+from . import __version__
 from .runtime_state import write_status
 from .speech.router import STTRouter
 from .speech.streaming import StreamingTranscriber
@@ -77,6 +78,7 @@ class Daemon:
         try:
             write_status({
                 "running": True,
+                "version": __version__,
                 "ble_connected": self.ble.is_connected,
                 "voice_ready": self.ble.ready,
                 "hid_connected": self.hid.connected,
