@@ -1,0 +1,110 @@
+# 遥控麦 Linux 主配置 (拷贝为 ~/.config/sayall-linux/config.yaml 使用)
+# 所有键名与默认值均可在 `src/sayall_linux/config.py` 中找到对应校验逻辑
+
+device:
+  # RC003 的蓝牙地址 (配对后固定; 空则自动按名字/型号发现)
+  address: "XX:XX:XX:XX:XX:XX"  # 你的 RC003 蓝牙地址 (bluetoothctl devices 查看)
+  # 广播名匹配提示 (自动发现用)
+  name_hints: ["MI RC", "小米蓝牙语音遥控器", "Xiaomi Bluetooth Remote 2 Pro"]
+  # 型号强校验: 只接受 BLE Device Information 0x2A24 为下列值的设备
+  accepted_models: ["RC003", "RC003-MS"]
+
+ble:
+  # 连接策略 (RC003 实测: 仅 BR/EDR 断开时广播 LE)
+  #   auto   = 启动时自动执行: 断开 BR/EDR -> 等 LE 广播 -> 连 GATT -> 恢复信任(HID 重连)
+  #   manual = 只监听已有 LE 连接, 不做断开/重连操作
+  strategy: "auto"
+  # 等待 LE 广播的秒数 (遥控器空闲休眠, 需要按键唤醒)
+  advertise_wait_seconds: 60
+  # GATT 连接超时
+  connect_timeout_seconds: 15
+  # 重连退避 (秒, 指数递增上限)
+  reconnect_backoff: [1, 2, 4, 8, 16, 30]
+  # 能力协商超时
+  caps_timeout_seconds: 5
+
+voice:
+  # 语音会话保护 (对标 RcHarness 看门狗)
+  # 开流后 N 秒内无音频帧 -> 主动结束
+  no_audio_timeout_seconds: 1.0
+  # 连续 N 秒静音 -> 主动结束
+  silence_timeout_seconds: 2.0
+  # 单次最长录音
+  max_session_seconds: 120
+  # 尾音排空窗口 (松开后继续收包的毫秒数)
+  tail_drain_ms: 300
+  # 软件增益 dB (-24 ~ +24); 实测 PCM 峰值 0dBFS, 建议 -6
+  gain_db: -6.0
+
+stt:
+  # 主后端: doubao (火山引擎流式 ASR 2.0) | sensevoice (本地 CPU)
+  backend: "sensevoice"
+  # 无豆包 Key 或请求失败时自动降级到本地
+  auto_fallback: true
+  doubao:
+    # 火山引擎豆包语音 API (在火山引擎控制台创建应用获取)
+    api_key: ""
+    access_key: ""
+    resource_id: ""
+    app_id: ""
+    # 大模型流式语音识别 2.0; 计费 1 元/小时, 新用户 20 小时免费
+    model: "bigmodel"
+    url: "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel"
+  sensevoice:
+    # 本地 sherpa-onnx SenseVoice-Small int8 (首次运行自动下载模型)
+    model_dir: "~/.local/share/sayall-linux/models"
+
+input:
+  # X11 粘贴策略: clipboard(备份-写入-粘贴-恢复) | type(直接模拟键入, 中文需输入法配合)
+  method: "clipboard"
+  # 终端类窗口的粘贴键 (WM_CLASS 匹配)
+  terminal_paste_keys: "ctrl+shift+v"
+  # 其他窗口的粘贴键
+  normal_paste_keys: "ctrl+v"
+  # 粘贴后的剪贴板恢复延迟 (毫秒)
+  restore_delay_ms: 200
+  # 终端窗口 WM_CLASS 匹配
+  terminal_classes: ["gnome-terminal", "Alacritty", "kitty", "wezterm", "xterm", "tilix", "konsole"]
+
+mapping:
+  # 全局按键 (跨 App 生效, 13 键的 evdev 键名)
+  global:
+    up: "KEY_UP"
+    down: "KEY_DOWN"
+    left: "KEY_LEFT"
+    right: "KEY_RIGHT"
+    ok: "KEY_ENTER"
+    back: "KEY_BACK"
+    home: "KEY_HOME"
+    menu: "KEY_COMPOSE"
+    volume_up: "KEY_VOLUMEUP"
+    volume_down: "KEY_VOLUMEDOWN"
+    power: "KEY_POWER"
+    tv: "KEY_GRAVE"
+    voice: "KEY_F5"
+  # 手势判定窗口 (毫秒)
+  double_click_ms: 300
+  long_press_ms: 550
+  # 快速连删 (返回键长按)
+  rapid_delete_repeat_ms: 60
+  rapid_delete_after_ms: 350
+
+history:  # 「回眸」本地转写文字历史 (SQLite, 不保存音频)
+  enabled: false          # 默认关闭, 与 SayAll 一致; 设置 → 回眸 可开关
+
+mcp:      # 只读 stdio MCP Server (对标 GetSayAll/sayall-mcp v1)
+  enabled: false          # 设置 → 回眸 开启「本地 Agent 访问」
+  token: ""               # 可选访问令牌; 非空时 Agent 需传 SAYALL_MCP_TOKEN / --token
+
+audio:
+  virtual_mic:
+    # 可选: 把遥控器语音同时写入 PulseAudio 虚拟麦克风 SayAll_Mic (默认关)
+    enabled: false
+
+ui:
+  tray: true
+  settings: true
+
+logging:
+  level: "INFO"
+  dir: "~/.local/state/sayall-linux"

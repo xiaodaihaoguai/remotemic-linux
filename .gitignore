@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+docs/probe/voice_*.wav
+docs/probe/voice_raw_*.bin
+references/
+*.egg-info/
