@@ -74,6 +74,25 @@ AI 工具之间轮换；其余按键行为在设置界面「按键映射」页�
 - **声音/音乐不受影响**：语音走蓝牙通道直连，不占用、不修改系统默认音频设备。
 - **多显示器**：浮层和 HUD 自动定位到前台窗口所在屏幕。
 
+## 版本与发布
+
+版本号单一来源：`src/sayall_linux/__init__.py` 的 `__version__`（pyproject 动态读取，
+设置界面侧栏、守护进程状态 `status.json`、`sayall-linux --version` 均引用它）。
+发布一个版本的流程：
+
+1. 跑全量验证：`.venv/bin/python scripts/verify_actions.py`（全部通过才发版）
+2. 更新 `__version__`（遵循 SemVer：主.次.修订）
+3. 本地提交并打 tag：`git tag v$(.venv/bin/python -c "import sayall_linux; print(sayall_linux.__version__)")`
+4. 同步发布分支并推送 tag（见下）
+
+```bash
+git checkout release && git merge --squash master --allow-unrelated-histories
+git checkout master -- . && git commit -m "release vX.Y.Z"
+git push origin release:main && git push origin --tags
+```
+
+首个公开发布基线: **v2.1.0**（2026-12-18）。
+
 ## 开发与验证
 
 ```bash
