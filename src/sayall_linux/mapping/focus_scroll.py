@@ -41,6 +41,23 @@ BUILTIN_SCROLL_POINTS: dict[str, tuple[float, float]] = {
 }
 
 
+# 内置输入框位置预设 (归一化窗口坐标): 常用 App 的聊天/输入区默认位置,
+# 用户可在「聚焦与翻页」学习更精确的位置覆盖 (学习的位置优先)。
+BUILTIN_FOCUS_POINTS: dict[str, tuple[float, float]] = {
+    "zcode": (0.40, 0.89),   # 会话输入框 (窗口中下部文本区)
+}
+
+
+def builtin_focus_point(wm_class: str) -> Optional[tuple[float, float]]:
+    wm = (wm_class or "").strip().lower()
+    if wm in BUILTIN_FOCUS_POINTS:
+        return BUILTIN_FOCUS_POINTS[wm]
+    for cls, pt in BUILTIN_FOCUS_POINTS.items():
+        if len(cls) >= 3 and cls in wm:
+            return pt
+    return None
+
+
 def builtin_scroll_point(wm_class: str) -> tuple[float, float]:
     wm = (wm_class or "").strip().lower()
     if wm in BUILTIN_SCROLL_POINTS:

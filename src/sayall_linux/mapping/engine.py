@@ -15,7 +15,8 @@ from ..platform import x11_injector
 from ..stats import usage
 from ..ui.overlay import Overlays
 from .actions import ActionExecutor, MouseController
-from .focus_scroll import APP_PROFILES_PATH, FocusScrollStore, builtin_scroll_point
+from .focus_scroll import (APP_PROFILES_PATH, FocusScrollStore,
+                           builtin_focus_point, builtin_scroll_point)
 from .presets import build_presets
 from .profiles import PROFILES_PATH, ProfileStore, tool_classes
 
@@ -560,24 +561,36 @@ class MappingEngine:
 
     # ── 按 App 的「聚焦输入框」与「翻页滚动」────────────────────────────
     async def focus_input(self) -> None:
-        """系统动作「聚焦输入框」: 按当前前台 App 的聚焦方式执行 (不改变按键绑定)。"""
+        """系统动作「聚焦输入框」: 在当前屏幕找到输入框并把光标放进去。
+
+        优先级: App 已学习的输入框位置 > App 聚焦快捷键 > 内置输入框位置预设。
+        点击定位不改变窗口焦点归属, 只把光标放进输入框, 随后语音/粘贴直接上屏。
+        """
         wm = self.active_window or x11_injector.active_window_class()
         prof = self.focus_scroll.get(wm)
-        if prof is None:
-            log.info("聚焦输入框: 当前 App (%s) 未在「聚焦与翻页」中配置", wm or "?")
+        if prof is not None and prof.focus_mode == "open_only":
+            log.info("聚焦输入框: %s 配置为「只打开 App」, 跳过聚焦", prof.name or prof.cls)
             return
-        if prof.focus_mode == "shortcut" and prof.focus_shortcut:
+        if (prof is not None and prof.focus_mode == "shortcut"
+                and prof.focus_shortcut):
             await asyncio.to_thread(x11_injector.send_keys, prof.focus_shortcut)
-            log.info("聚焦输入框: 发送 %s 的聚焦快捷键 %s", prof.name or prof.cls, prof.focus_shortcut)
-        elif prof.focus_mode == "click" and prof.focus_point:
-            ok = await asyncio.to_thread(
-                x11_injector.click_window_point,
-                float(prof.focus_point[0]), float(prof.focus_point[1]))
-            log.info("聚焦输入框: 点击定位 %s (%s)", prof.name or prof.cls,
-                     "成功" if ok else "失败")
+            log.info("聚焦输入框: 发送 %s 的聚焦快捷键 %s",
+                     prof.name or prof.cls, prof.focus_shortcut)
+            return
+        if prof is not None and prof.focus_point:
+            rx, ry = float(prof.focus_point[0]), float(prof.focus_point[1])
+            src = "已学习"
         else:
-            log.info("聚焦输入框: %s 尚未学习输入框位置/未录入快捷键",
-                     prof.name or prof.cls)
+            builtin = builtin_focus_point(wm)
+            if builtin is None:
+                log.info("聚焦输入框: %s 未学习输入框位置 (可在「聚焦与翻页」学习)",
+                         wm or "?")
+                return
+            rx, ry = builtin
+            src = "内置预设"
+        ok = await asyncio.to_thread(x11_injector.click_window_point, rx, ry)
+        log.info("聚焦输入框: 点击 (%.2f, %.2f) [%s] %s (%s)", rx, ry, src,
+                 "成功" if ok else "失败", wm or "?")
 
     async def scroll_page(self, direction: str, kind: str = "page") -> None:
         """系统动作「滚动/翻页/翻半页/跳到顶底」: 按当前前台 App 的翻页配置滚动内容区。
