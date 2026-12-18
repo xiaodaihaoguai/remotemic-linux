@@ -167,7 +167,7 @@ class Daemon:
                     seconds=result.duration_seconds,
                     backend=stt_result.backend or self.stt.effective_backend_name)
             except Exception as exc:  # noqa: BLE001
-                log.warning("写入语音记录失败: %s", exc)
+                log.warning("写入回眸历史失败: %s", exc)
         terminal = x11_injector.is_terminal(app_name)
         ok = x11_injector.paste_text(text, terminal=terminal)
         log.info("上屏 %s -> %s (terminal=%s)", "成功" if ok else "失败", app_name, terminal)
@@ -186,7 +186,7 @@ class Daemon:
             self.vmic.teardown()
 
     async def run(self) -> None:
-        log.info("遥控麦 Linux 守护进程启动 (device=%s)", self.config.address or "auto")
+        log.info("SayAll-Linux 守护进程启动 (device=%s)", self.config.address or "auto")
         self._sync_virtual_mic()
         self._publish_status()
         tasks = [
@@ -229,7 +229,7 @@ def main() -> int:
     try:
         fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        log.error("另一个遥控麦 Linux 守护进程已在运行, 本实例退出")
+        log.error("另一个 SayAll-Linux 守护进程已在运行, 本实例退出")
         lock_file.close()
         return 0
     lock_file.write(str(os.getpid()))

@@ -1,6 +1,6 @@
-"""按 App 单独配置的「聚焦输入框」与「翻页滚动」(焦点与滚动页)。
+"""按 App 单独配置的「聚焦输入框」与「翻页滚动」(对标无线麦 SayAll「聚焦与翻页」页)。
 
-语义:
+语义 (与 SayAll 一致):
   - 只要该 App 在前台就能用，不会改变任何按键绑定。
   - 聚焦方式: open_only(只打开 App) / click(打开后自动聚焦: Linux 用记录的输入框
     点击点定位) / shortcut(使用 App 快捷键聚焦)。
@@ -78,7 +78,7 @@ class AppFocusScrollProfile:
     scroll_mode: str = "wheel"         # wheel | keyboard
     scroll_point: Optional[list] = None  # [rx, ry] 已学习的滚动区域, 空=内置预设(窗口中心)
 
-    # ── 状态摘要 («聚焦：… · 翻页：…») ────────────────────────────────────
+    # ── 状态摘要 (SayAll: 「聚焦：… · 翻页：…」) ─────────────────────────
     def focus_summary(self) -> str:
         if self.focus_mode == "open_only":
             return "只打开 App"
