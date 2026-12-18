@@ -136,8 +136,8 @@ def _desktop_entry_text() -> str:
     return f"""[Desktop Entry]
 Type=Application
 Version=1.0
-Name=遥控麦 Linux
-Name[en]=RemoteMic-Linux
+Name=SayAll 语音遥控
+Name[en]=SayAll-Linux
 Comment=小米蓝牙语音遥控器 2 Pro 语音输入与按键映射
 Exec={exec_path} gui
 Icon={icon}
@@ -209,7 +209,7 @@ def set_autostart(enabled: bool) -> None:
         path.write_text(
             "[Desktop Entry]\n"
             "Type=Application\n"
-            "Name=遥控麦 Linux 后台服务\n"
+            "Name=SayAll-Linux 后台服务\n"
             "Comment=小米蓝牙语音遥控器 2 Pro 语音桥接守护进程\n"
             f"Exec={exec_path} run\n"
             "Terminal=false\n"
@@ -238,7 +238,7 @@ def write_systemd_unit() -> Path:
     xauth = os.environ.get("XAUTHORITY", "")
     lines = [
         "[Unit]",
-        "Description=遥控麦 Linux RC003 voice bridge daemon",
+        "Description=SayAll-Linux RC003 voice bridge daemon",
         "After=bluetooth.target graphical-session.target",
         "",
         "[Service]",
