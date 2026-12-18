@@ -1,4 +1,4 @@
-"""SayAll-Linux CLI: 守护进程、图形界面与诊断工具。"""
+"""遥控麦 Linux CLI: 守护进程、图形界面与诊断工具。"""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +27,7 @@ def _cmd_gui(args: argparse.Namespace) -> int:
             import subprocess
             subprocess.run(["xdotool", "search", "--class", "sayall-linux", "windowactivate"],
                            capture_output=True, timeout=2)
-            subprocess.run(["notify-send", "SayAll-Linux", "设置窗口已在运行"],
+            subprocess.run(["notify-send", "遥控麦 Linux", "设置窗口已在运行"],
                            capture_output=True, timeout=2)
         except Exception:  # noqa: BLE001
             pass

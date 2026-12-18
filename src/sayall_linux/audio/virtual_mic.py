@@ -1,7 +1,7 @@
-"""可选: PulseAudio 虚拟麦克风 SayAll_Mic。
+"""可选: PulseAudio 虚拟麦克风 RemoteMic。
 
 把遥控器解码后的 PCM (16 kHz 单声道 s16le) 实时写入 PulseAudio null-sink,
-并 remap 出一个标准录音源 `SayAll_Mic` —— 第三方听写/录音软件可直接选择它,
+并 remap 出一个标准录音源 `RemoteMic` —— 第三方听写/录音软件可直接选择它,
 无需占用系统默认麦克风, 也**不会修改系统默认输入/输出设备** (对标 SayAll
 的虚拟麦克风体验)。
 
@@ -20,10 +20,10 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 STATE_PATH = Path.home() / ".local" / "state" / "sayall-linux" / "virtual_mic.json"
-SINK_NAME = "sayall_mic"
+SINK_NAME = "remotemic"
 SOURCE_NAME = "sayall_mic_source"
-SINK_DESC = "SayAll_Mic"
-SOURCE_DESC = "SayAll_Mic"
+SINK_DESC = "RemoteMic"
+SOURCE_DESC = "RemoteMic"
 
 
 class VirtualMic:
@@ -81,7 +81,7 @@ class VirtualMic:
                 self._cleanup_modules_locked()
                 return False
             self.active = True
-            log.info("虚拟麦克风 SayAll_Mic 已就绪 (PulseAudio 源: %s)", SOURCE_NAME)
+            log.info("虚拟麦克风 RemoteMic 已就绪 (PulseAudio 源: %s)", SOURCE_NAME)
             return True
 
     def feed(self, pcm: bytes) -> None:

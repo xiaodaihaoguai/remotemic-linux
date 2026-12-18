@@ -23,7 +23,7 @@ from .actions import Action
 log = logging.getLogger(__name__)
 
 PROFILES_PATH = Path.home() / ".config" / "sayall-linux" / "profiles.yaml"
-PRESET_VERSION = 5
+PRESET_VERSION = 4
 
 # 内置 12 条中英双语快捷短语 (自写文案)
 BUILTIN_PHRASES: list[dict[str, Any]] = [
@@ -234,7 +234,7 @@ class ProfileStore:
         #    绝不整体覆盖用户已自定义的方案 (2026-12-18 曾因覆盖清空用户键位)
         if raw_version < PRESET_VERSION:
             if raw_version < 4:
-                # v4: 常用语替换为自写文案; 已存动作显示名同步换新 (去 SayAll 独特文案)
+                # v4: 快捷短语替换为自写文案; 已存动作显示名同步换新 (去 SayAll 独特文案)
                 self.phrases = [dict(p) for p in BUILTIN_PHRASES]
                 label_map = {
                     "聚焦输入框": "定位输入框",
@@ -261,33 +261,6 @@ class ProfileStore:
                 _retitle(self.global_keys)
                 for prof in self.profiles.values():
                     _retitle(prof.keys)
-            if raw_version < 5:
-                # v5: 获 SayAll 作者授权, 名称全部改回原版用词 (非破坏性, 只改显示名)
-                label_back = {
-                    "定位输入框": "聚焦输入框",
-                    "删到行首": "删除到行首",
-                    "滚到最顶": "滚到顶部",
-                    "滚到最底": "滚到底部",
-                    "跳到最顶": "跳到顶部",
-                    "跳到最底": "跳到底部",
-                    "向上翻半屏": "向上翻半页",
-                    "向下翻半屏": "向下翻半页",
-                    "全屏切换": "切换全屏",
-                    "打开快捷短语盘": "打开常用语轮盘",
-                    "快捷短语盘": "常用语轮盘",
-                }
-
-                def _retitle_back(keys_map: dict) -> None:
-                    for gs in keys_map.values():
-                        for a in gs.values():
-                            name = a.meta.get("name")
-                            if name in label_back:
-                                a.meta["name"] = label_back[name]
-                            if a.kind == "app" and name and name.startswith("启动"):
-                                a.meta["name"] = "打开" + name[2:]
-                _retitle_back(self.global_keys)
-                for prof in self.profiles.values():
-                    _retitle_back(prof.keys)
             self._preset_version = PRESET_VERSION
         else:
             self._preset_version = raw_version
