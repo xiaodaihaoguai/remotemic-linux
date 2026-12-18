@@ -2,7 +2,7 @@
 
 > 生成时间: 2026-12-16 23:35
 > 设备: 小米蓝牙语音遥控器 2 Pro (RC003) @ Ubuntu 22.04.5 LTS / GNOME 42 / X11
-> 蓝牙: Intel BT 5.2 (BlueZ 5.64), 遥控器地址 `C0:5D:39:F9:F3:26` (VID 2717, Xiaomi)
+> 蓝牙: Intel BT 5.2 (BlueZ 5.64), 遥控器地址 `XX:XX:XX:XX:XX:XX` (VID 2717, Xiaomi)
 
 ## 1. 设备身份
 
@@ -13,7 +13,7 @@
 | 厂商 (0x2A29) | `MIOM` |
 | 电量 (0x2A19) | 89% (0x59) |
 | 电量状态 (0x2BED) | `00 41 00` (支持 notify) |
-| HID 输入设备 | `/dev/input/event29` 「小米蓝牙语音遥控器」 phys=`54:14:f3:c2:c1:4d` |
+| HID 输入设备 | `/dev/input/event29` 「小米蓝牙语音遥控器」 phys=`XX:XX:XX:XX:XX:XX` |
 | evdev 权限 | udev 规则 `99-mi-rc-input.rules` (plugdev 可读, 免重登) |
 
 ## 2. GATT 服务清单 (7 个服务)

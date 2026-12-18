@@ -1,9 +1,9 @@
-# SayAll-Linux 主配置 (拷贝为 ~/.config/sayall-linux/config.yaml 使用)
+# 遥控麦 Linux 主配置 (拷贝为 ~/.config/sayall-linux/config.yaml 使用)
 # 所有键名与默认值均可在 `src/sayall_linux/config.py` 中找到对应校验逻辑
 
 device:
   # RC003 的蓝牙地址 (配对后固定; 空则自动按名字/型号发现)
-  address: "C0:5D:39:F9:F3:26"
+  address: "XX:XX:XX:XX:XX:XX"  # 你的 RC003 蓝牙地址 (bluetoothctl devices 查看)
   # 广播名匹配提示 (自动发现用)
   name_hints: ["MI RC", "小米蓝牙语音遥控器", "Xiaomi Bluetooth Remote 2 Pro"]
   # 型号强校验: 只接受 BLE Device Information 0x2A24 为下列值的设备
