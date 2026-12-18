@@ -127,7 +127,7 @@ def restart_daemon() -> str:
 DESKTOP_ENTRY_NAME = "sayall-linux.desktop"
 
 
-DESKTOP_ICON_PATH = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux-rc003.png"
+DESKTOP_ICON_PATH = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "sayall-linux-render.png"
 
 
 def _desktop_entry_text() -> str:
