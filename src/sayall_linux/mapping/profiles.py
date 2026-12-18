@@ -230,11 +230,9 @@ class ProfileStore:
         if not self.global_keys:
             self._init_global_defaults()
 
-        # 3. 预设方案版本升级: 旧版本的内置预设方案整体替换为新默认
-        #    (用户自建方案保留; 全局按键/宏/鼠标保留)
+        # 3. 预设方案版本升级: 只做非破坏性的定向迁移 (短语/文案),
+        #    绝不整体覆盖用户已自定义的方案 (2026-12-18 曾因覆盖清空用户键位)
         if raw_version < PRESET_VERSION:
-            for pname, preset_prof in (presets or {}).items():
-                self.profiles[pname] = Profile.from_dict(preset_prof.to_dict())
             if raw_version < 4:
                 # v4: 快捷短语替换为自写文案; 已存动作显示名同步换新 (去 SayAll 独特文案)
                 self.phrases = [dict(p) for p in BUILTIN_PHRASES]
