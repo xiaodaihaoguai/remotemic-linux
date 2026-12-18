@@ -1,6 +1,6 @@
 """动作模型与执行器 — 映射的最小执行单元。
 
-动作类型 (对标无线麦 SayAll 2.0.9):
+动作类型定义:
   shortcut   快捷键组合 (xdotool key 语法)
   system     内建系统动作: volume_up/down/mute, show_desktop, alt_tab,
              page_up/page_down, scroll_up/scroll_down, tab_prev/tab_next, esc,

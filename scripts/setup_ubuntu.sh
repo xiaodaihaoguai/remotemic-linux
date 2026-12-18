@@ -26,7 +26,7 @@ RULE=/etc/udev/rules.d/99-mi-rc-input.rules
 if [ ! -f "$RULE" ]; then
     log "写入 udev 规则 $RULE (input+plugdev 可读 event 设备)..."
     cat > "$RULE" <<'EOF'
-# SayAll-Linux (Xiaomi RC003): allow plugdev group to read evdev devices
+# 遥控麦 Linux (Xiaomi RC003): allow plugdev group to read evdev devices
 # without re-login after joining input group.
 SUBSYSTEM=="input", KERNEL=="event*", MODE="0660", GROUP="plugdev"
 EOF

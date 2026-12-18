@@ -1,6 +1,6 @@
 """桌面快捷启动栏 (Ubuntu Dock) 固定应用读取与启动。
 
-对标用户需求: 「快速切换应用」直接使用桌面快捷启动栏里的应用 —
+「快速切换应用」直接使用桌面快捷启动栏里的应用 —
 读取 org.gnome.shell favorite-apps (GNOME 42 Ubuntu Dock), 解析对应
 .desktop 得到显示名/图标/窗口类; 提供 gtk-launch 启动。
 """

@@ -1,11 +1,8 @@
-"""动作目录 — 对标无线麦 SayAll 原版的功能命名动作清单 (Linux 适配)。
+"""动作目录 — 按功能命名的动作清单 (Linux 适配)。
 
-来源:
-  - SayAll macOS 官方中文动作名 (`action.*` 文案) 与 Windows 版预设快捷键分组
-    (`shortcut-presets.ts`: 基础按键 / 系统与媒体)，按 Linux 键位习惯适配
-    (⌘→Ctrl, Win→Super 等)。
-  - 额外补充 Linux Vibe Coding 常用动作与我们的系统动作 (翻页滚动/输入框聚焦/
-    常用语轮盘/编码应用轮换/鼠标模式/组合动作)。
+分组: 基础按键 / 系统与媒体 / 翻页滚动 / 输入框 / 快捷短语 / 启动应用 /
+组合动作, 另补充 Linux Vibe Coding 常用动作与系统动作 (翻页滚动/定位输入框/
+快捷短语盘/编码应用轮换/鼠标模式)。快捷键按 Linux 键位习惯适配 (Win→Super 等)。
 
 按键映射编辑器用它展示「功能名 + 快捷键提示」清单，用户直接按功能选择，
 不需要记住快捷键；仍保留「自定义快捷键 / 自定义应用 / 自定义常用语」入口。
@@ -42,7 +39,7 @@ def _sys(label: str, action_id: str, hint: str = "") -> CatalogItem:
     return CatalogItem(label=label, hint=hint, action=Action.system(action_id, label))
 
 
-# 打开应用预设 (SayAll 风格: 打开ZCode / 打开 VS Code / 打开微信 ...)
+# 启动应用预设 (启动ZCode / 启动 VS Code / 启动微信 ...)
 OPEN_APP_PRESETS: list[tuple[str, str]] = [
     ("ZCode", "zcode"),
     ("Qoder", "qoder"),
@@ -79,7 +76,7 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
         CatalogItem("自定义快捷短语…", "输入任意文本并粘贴上屏", None, "custom_phrase"),
     ]))
 
-    # ── 基础按键 (对齐 Windows SayAll 基础按键组 + Linux 常用) ──────────
+    # ── 基础按键 (常用快捷键 + Linux 常用) ──────────────────────────────
     basic = CatalogGroup("basic", "基础按键", [
         _sc("回车 / 发送", "Return", "Enter"),
         _sc("Esc 取消 / 停止", "Escape", "Esc"),
@@ -136,7 +133,7 @@ def build_catalog(store: ProfileStore | None = None) -> list[CatalogGroup]:
         _sys("切换上一个 AI 工具", "cycle_prev_app", ai_hint),
     ]))
 
-    # ── 系统与媒体 (对齐 Windows SayAll 系统与媒体组 + 编码切换) ────────
+    # ── 系统与媒体 (媒体/系统控制 + 编码切换) ───────────────────────────
     groups.append(CatalogGroup("system", "系统与媒体", [
         CatalogItem("切换应用", "Alt+Tab 列表 (方向键选, OK 确认)",
                     Action.system("app_switcher", "切换应用")),

@@ -87,7 +87,7 @@ _SWITCHER_EXCLUDED = {
 # 常用语五向槽位对应的逻辑键
 WHEEL_SLOTS = ("up", "down", "left", "right", "ok")
 
-# 可按住连发的滚动/翻页动作 (对标 SayAll: 滚动、整页、半页可连发; 跳到顶/底不可连发)
+# 可按住连发的滚动/翻页动作 (滚动、整页、半页可连发; 跳到顶/底不可连发)
 REPEATABLE_SCROLL_SYSTEM = {
     "scroll_up", "scroll_down", "page_up", "page_down",
     "page_up_half", "page_down_half",
